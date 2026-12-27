@@ -4,7 +4,8 @@ import type { IntentHandlers } from '../conversation/intent-handlers.js';
 import * as replies from '../conversation/replies.js';
 import type { OutboundMessage } from '../whatsapp/whatsapp.types.js';
 import { accountCommands } from './account.commands.js';
-import type { CommandHandler, CommandSpec } from './command.types.js';
+import type { CommandHandler, CommandInvocation, CommandSpec } from './command.types.js';
+import { menuCommands, selectMenu } from './menu.commands.js';
 import { planningCommands } from './planning.commands.js';
 import { privacyCommands } from './privacy.commands.js';
 import { reportCommands } from './report.commands.js';
@@ -24,6 +25,7 @@ export function parseCommand(input: string): ParsedCommand | null {
 
 export const ALL_COMMANDS: readonly CommandSpec[] = [
   ...summaryCommands,
+  ...menuCommands,
   ...planningCommands,
   ...reportCommands,
   ...accountCommands,
@@ -58,8 +60,25 @@ export class CommandRouter {
   async handle(ctx: Ctx, cmd: ParsedCommand): Promise<OutboundMessage[]> {
     const run = COMMAND_TABLE.get(cmd.name);
     if (!run) return [replies.unknownCommand(`/${cmd.name}`)];
+    return this.safely(() => run(this.invocation(ctx, cmd)));
+  }
+
+  /** A row tapped in the /menu list ("menu:<key>"). */
+  async selectMenu(ctx: Ctx, key: string): Promise<OutboundMessage[]> {
+    return this.safely(() =>
+      selectMenu(this.invocation(ctx, { name: 'menu', args: key }), key, (name, args) =>
+        this.handle(ctx, { name, args }),
+      ),
+    );
+  }
+
+  private invocation(ctx: Ctx, cmd: ParsedCommand): CommandInvocation {
+    return { ctx, name: cmd.name, args: cmd.args, deps: this.d, intents: this.h };
+  }
+
+  private async safely(fn: () => Promise<OutboundMessage[]> | OutboundMessage[]): Promise<OutboundMessage[]> {
     try {
-      return await run({ ctx, name: cmd.name, args: cmd.args, deps: this.d, intents: this.h });
+      return await fn();
     } catch (err) {
       // Validation / conflict errors carry user-safe messages.
       if (err instanceof AppError && err.expose) return [text(err.message)];

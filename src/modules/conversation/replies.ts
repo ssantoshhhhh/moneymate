@@ -79,7 +79,7 @@ function helpBody(): string {
     '*Fix:* "undo" · "change category to Food" · "actually it was 250"',
     '',
     '*Commands:* /balance /today /week /month /income /expenses /history /categories /budget /goals /recurring /report /undo',
-    '*Settings:* /settings /currency /timezone /daily /hourly /accounts /addaccount /addcategory',
+    '*Settings:* /menu (tap to change any setting) · /currency /timezone /daily /hourly /accounts /addaccount /addcategory',
     '*Your data:* /privacy /export /delete',
   ].join('\n');
 }

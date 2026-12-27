@@ -5,6 +5,7 @@ import { formatMoney } from '../../shared/utils/money.js';
 import { AiError, type ConversationTurn } from '../ai/ai.provider.js';
 import type { AiInterpretation } from '../ai/ai.contract.js';
 import { CommandRouter, parseCommand } from '../commands/command.router.js';
+import { MENU_PREFIX } from '../commands/menu.commands.js';
 import type { UserRecord } from '../users/user.service.js';
 import type { MessageRow } from '../whatsapp/message.repository.js';
 import type { OutboundMessage } from '../whatsapp/whatsapp.types.js';
@@ -113,7 +114,10 @@ export class ConversationService {
 
     const command = source === 'TEXT' ? parseCommand(input) : null;
     if (command) return this.commands.handle(ctx, command);
-    if (GREETINGS.has(input.toLowerCase().replace(/[!.?]+$/, ''))) return this.handlers.help();
+    const word = input.toLowerCase().replace(/[!.?]+$/, '');
+    if (word === 'menu' || word === 'settings menu')
+      return this.commands.handle(ctx, { name: 'menu', args: '' });
+    if (GREETINGS.has(word)) return this.handlers.help();
 
     const pending = await this.d.state.get(ctx.user.id);
     if (pending?.kind === 'AWAITING_CONFIRMATION') {
@@ -242,6 +246,9 @@ export class ConversationService {
     if (replyId === replies.BUTTON_IDS.consentAccept) return this.handlers.help();
     if (replyId === replies.BUTTON_IDS.consentPrivacy)
       return this.commands.handle(ctx, { name: 'privacy', args: '' });
+
+    if (replyId.startsWith(MENU_PREFIX))
+      return this.commands.selectMenu(ctx, replyId.slice(MENU_PREFIX.length));
 
     let m = /^cs:([0-9a-f-]{36}):(yes|no)$/.exec(replyId);
     if (m) {

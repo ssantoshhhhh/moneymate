@@ -18,7 +18,7 @@ async function summaryFor({ ctx, deps }: CommandInvocation, phrase: string, type
 
 /** Help, privacy notice, summaries, history and undo. */
 export const summaryCommands: CommandSpec[] = [
-  { names: ['help', 'start', 'menu'], run: ({ intents }) => intents.help() },
+  { names: ['help', 'start'], run: ({ intents }) => intents.help() },
   {
     names: ['privacy'],
     run: () => {
