@@ -1,0 +1,6 @@
+# Pinned, all released >= 2 weeks before 2026-12-26. Python 3.12 in Docker.
+fastapi==0.168.0
+uvicorn==0.56.0
+pydantic==2.14.4
+openpyxl==3.1.5
+reportlab==5.1.3

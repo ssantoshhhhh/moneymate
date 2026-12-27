@@ -1,0 +1,144 @@
+# Local development / single-VM deployment.
+#   docker compose up -d --build
+# Production overrides (TLS proxy, no exposed DB ports): docker-compose.prod.yml
+
+name: moneymate
+
+# Shared by `migrate`, `backend` and `worker`. Values in `environment` override .env so
+# the containers always talk to the compose-managed postgres/redis.
+x-backend-env: &backend-env
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    # Runtime role. Set APP_DATABASE_USER/APP_DATABASE_PASSWORD to use the
+    # least-privilege role (prisma/app-role.ts); defaults to the owner locally.
+    DATABASE_URL: postgresql://${APP_DATABASE_USER:-${POSTGRES_USER:-moneymate}}:${APP_DATABASE_PASSWORD:-${POSTGRES_PASSWORD:-moneymate}}@postgres:5432/${POSTGRES_DB:-moneymate}
+    # Owner role: used only by the migrate service.
+    OWNER_DATABASE_URL: postgresql://${POSTGRES_USER:-moneymate}:${POSTGRES_PASSWORD:-moneymate}@postgres:5432/${POSTGRES_DB:-moneymate}
+    APP_DATABASE_USER: ${APP_DATABASE_USER:-}
+    APP_DATABASE_PASSWORD: ${APP_DATABASE_PASSWORD:-}
+    REDIS_URL: redis://redis:6379
+    REPORTING_SERVICE_URL: http://reporting-service:8000
+    REPORTING_SERVICE_API_KEY: ${REPORTING_SERVICE_API_KEY:-dev-only-reporting-key-change-me}
+    # Only the worker process runs schedulers; the API ignores this flag.
+    ENABLE_SCHEDULER: 'true'
+    PORT: '9000'
+    # The runtime image defaults to production (which refuses mock providers);
+    # local compose runs in development unless .env/shell says otherwise.
+    NODE_ENV: ${NODE_ENV:-development}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-moneymate}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-moneymate}
+      POSTGRES_DB: ${POSTGRES_DB:-moneymate}
+    ports:
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: apply migrations + idempotent seed, then exit.
+  migrate:
+    build:
+      context: .
+      target: build
+    <<: *backend-env
+    # Migrations, seed and role grants run as the owner; the app never does DDL.
+    command:
+      - sh
+      - -c
+      - >-
+        export DATABASE_URL="$$OWNER_DATABASE_URL" &&
+        npx prisma migrate deploy && npm run db:seed && npm run db:app-role
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+
+  backend:
+    build:
+      context: .
+      target: runtime
+    <<: *backend-env
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:${HOST_PORT:-9000}:9000'
+    volumes:
+      - reports:/app/storage/reports
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    stop_grace_period: 20s
+
+  # Queue consumers: inbound pipeline, outbound sends, delivery statuses.
+  # Scale horizontally with `docker compose up -d --scale worker=3`.
+  worker:
+    build:
+      context: .
+      target: runtime
+    <<: *backend-env
+    restart: unless-stopped
+    command: ['node', 'dist/worker.js']
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:'+(process.env.WORKER_HEALTH_PORT||9001)+'/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 3s
+      start_period: 20s
+      retries: 3
+    volumes:
+      - reports:/app/storage/reports
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      reporting-service:
+        condition: service_healthy
+    stop_grace_period: 30s
+
+  # Python renderer (openpyxl / ReportLab). Internal network only in production.
+  reporting-service:
+    build:
+      context: ./reporting-service
+    restart: unless-stopped
+    environment:
+      REPORTING_SERVICE_API_KEY: ${REPORTING_SERVICE_API_KEY:-dev-only-reporting-key-change-me}
+    ports:
+      - '127.0.0.1:${REPORTING_PORT:-8000}:8000'
+    stop_grace_period: 20s
+
+volumes:
+  pgdata:
+  redisdata:
+  reports:

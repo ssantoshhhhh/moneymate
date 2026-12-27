@@ -1,0 +1,15 @@
+{$MONEYMATE_DOMAIN} {
+	encode gzip
+	# Only the webhook and health endpoints are public.
+	@public path /webhooks/whatsapp* /health /health/live
+	handle @public {
+		reverse_proxy backend:9000
+	}
+	handle {
+		respond 404
+	}
+	log {
+		output stdout
+		format json
+	}
+}

@@ -1,0 +1,51 @@
+# Production overlay for a single Azure VM / AWS EC2 host:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# - Caddy terminates HTTPS (automatic Let's Encrypt certificates) and is the
+#   only service exposed to the internet (80/443).
+# - Database and Redis ports are not published at all.
+services:
+  postgres:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  backend:
+    ports: !reset []
+    environment:
+      DATABASE_URL: postgresql://${APP_DATABASE_USER:-moneymate_app}:${APP_DATABASE_PASSWORD:?set APP_DATABASE_PASSWORD}@postgres:5432/${POSTGRES_DB:-moneymate}
+      REDIS_URL: redis://redis:6379
+      PORT: '9000'
+      NODE_ENV: production
+      TRUST_PROXY_HOPS: '1'
+  worker:
+    environment:
+      DATABASE_URL: postgresql://${APP_DATABASE_USER:-moneymate_app}:${APP_DATABASE_PASSWORD:?set APP_DATABASE_PASSWORD}@postgres:5432/${POSTGRES_DB:-moneymate}
+      REDIS_URL: redis://redis:6379
+      NODE_ENV: production
+  migrate:
+    environment:
+      OWNER_DATABASE_URL: postgresql://${POSTGRES_USER:-moneymate}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-moneymate}
+      APP_DATABASE_USER: ${APP_DATABASE_USER:-moneymate_app}
+      APP_DATABASE_PASSWORD: ${APP_DATABASE_PASSWORD:?set APP_DATABASE_PASSWORD}
+  reporting-service:
+    ports: !reset []
+    environment:
+      REPORTING_SERVICE_API_KEY: ${REPORTING_SERVICE_API_KEY:?set REPORTING_SERVICE_API_KEY}
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      MONEYMATE_DOMAIN: ${MONEYMATE_DOMAIN:?set MONEYMATE_DOMAIN to your public hostname}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+
+volumes:
+  caddy_data:
+  caddy_config:

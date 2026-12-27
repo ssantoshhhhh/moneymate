@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: moneymate
+          POSTGRES_PASSWORD: moneymate
+          POSTGRES_DB: moneymate_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U moneymate" --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7.4-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://moneymate:moneymate@localhost:5432/moneymate_test
+      TEST_DATABASE_URL: postgresql://moneymate:moneymate@localhost:5432/moneymate_test
+      TEST_REDIS_URL: redis://localhost:6379
+      TEST_REPORTING_URL: http://localhost:8000
+      TEST_REPORTING_KEY: ci-reporting-key-ci-reporting-key
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y fonts-dejavu-core
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npx prettier --check .
+      - name: AI interpretation baseline (rule-based, no network)
+        run: npm run eval:ai -- --min-intent 1 --min-fields 1
+      - run: npx prisma migrate deploy
+      - run: npm run db:seed
+      - name: Python reporting service
+        working-directory: reporting-service
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements-dev.txt
+          .venv/bin/python -m pytest -q
+          REPORTING_SERVICE_API_KEY=$TEST_REPORTING_KEY nohup .venv/bin/uvicorn app.main:app --port 8000 > /tmp/reporting.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf localhost:8000/health && break; sleep 1; done
+      - run: npm test
+      - run: npm run build
+      - name: Docker images build
+        run: docker build --target runtime -t moneymate-backend . && docker build -t moneymate-reporting reporting-service

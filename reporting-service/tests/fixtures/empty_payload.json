@@ -1,0 +1,329 @@
+{
+  "schemaVersion": 1,
+  "reportId": "fixture-empty",
+  "meta": {
+    "title": "December 2026 Financial Report",
+    "type": "MONTHLY",
+    "scope": "FULL",
+    "format": "XLSX",
+    "startDate": "2026-12-01",
+    "endDate": "2026-12-31",
+    "timezone": "Asia/Kolkata",
+    "currency": "INR",
+    "generatedAt": "2026-12-26T18:30:00.000Z",
+    "userDisplayName": "Asha Verma",
+    "scopeCategory": null
+  },
+  "summary": {
+    "totalIncome": "0.00",
+    "totalExpenses": "0.00",
+    "totalRefunds": "0.00",
+    "netExpenses": "0.00",
+    "totalTransfersOut": "0.00",
+    "totalTransfersIn": "0.00",
+    "netCashFlow": "0.00",
+    "openingBalance": null,
+    "closingBalance": null,
+    "balanceNote": "Not available - no accounts with opening balances are set up.",
+    "savingsAmount": "0.00",
+    "savingsRate": null,
+    "transactionCount": 0,
+    "days": 26,
+    "averageDailyExpense": "0.00",
+    "highestExpense": null,
+    "highestExpenseCategory": null
+  },
+  "transactions": [],
+  "categoryBreakdown": [],
+  "daily": [
+    {
+      "date": "2026-12-01",
+      "day": "Tuesday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-02",
+      "day": "Wednesday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-03",
+      "day": "Thursday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-04",
+      "day": "Friday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-05",
+      "day": "Saturday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-06",
+      "day": "Sunday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-07",
+      "day": "Monday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-08",
+      "day": "Tuesday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-09",
+      "day": "Wednesday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-10",
+      "day": "Thursday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-11",
+      "day": "Friday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-12",
+      "day": "Saturday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-13",
+      "day": "Sunday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-14",
+      "day": "Monday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-15",
+      "day": "Tuesday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-16",
+      "day": "Wednesday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-17",
+      "day": "Thursday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-18",
+      "day": "Friday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-19",
+      "day": "Saturday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-20",
+      "day": "Sunday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-21",
+      "day": "Monday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-22",
+      "day": "Tuesday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-23",
+      "day": "Wednesday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-24",
+      "day": "Thursday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-25",
+      "day": "Friday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-26",
+      "day": "Saturday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-27",
+      "day": "Sunday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-28",
+      "day": "Monday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-29",
+      "day": "Tuesday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-30",
+      "day": "Wednesday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    },
+    {
+      "date": "2026-12-31",
+      "day": "Thursday",
+      "income": "0.00",
+      "expenses": "0.00",
+      "refunds": "0.00",
+      "net": "0.00",
+      "count": 0
+    }
+  ],
+  "income": [],
+  "budgets": {
+    "available": false,
+    "rows": []
+  },
+  "recurring": {
+    "rows": []
+  },
+  "observations": ["No transactions were recorded in this period."],
+  "excludedForeignCurrency": []
+}

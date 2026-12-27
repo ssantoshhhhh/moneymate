@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+src/generated/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+# Generated report files must never be committed
+storage/
+reporting-service/.venv/
+__pycache__/
+reporting-service/.pytest_cache/
