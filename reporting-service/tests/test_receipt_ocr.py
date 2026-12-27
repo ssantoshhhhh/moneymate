@@ -464,3 +464,52 @@ def test_endpoint_reports_missing_engine(monkeypatch):
 def test_endpoint_rejects_bad_today_param():
     engines.set_engine(FakeEngine(PHONEPE_PAID))
     assert post(png(), today="27-12-2026").status_code == 422
+
+
+# Real PhonePe "Transaction Successful" screen (Dec 2026 layout), as PaddleOCR read it:
+# positions, sizes and the stray digits OCR'd from icons are kept; personal details are replaced.
+# The amount sits on the payee row ("₹" read as "F"), and the round "Resend" icon became a
+# "5" that is the TALLEST text on the screen - it must not win over the marked, repeated F120.
+PHONEPE_2026 = [
+    t("19:364", 109, 62, 289, h=52),
+    t("5G+ 72", 774, 60, 999, h=56),
+    t("Transaction Successful", 295, 170, 808, h=47),
+    t("27 December 2026 at 19:36", 333, 225, 769, h=34),
+    t("Paid to", 59, 340, 198, h=47),
+    t("SREE GANESH STORES", 217, 435, 852, h=44),
+    t("F120", 929, 429, 1043, h=54, score=0.88),
+    t("7", 91, 455, 159, h=55),
+    t("ganesh.stores@ybl", 217, 498, 554, h=44),
+    t("Payment Details", 188, 646, 486, h=47),
+    t("PhonePe Transaction ID", 65, 747, 437, h=34),
+    t("T2612271936030000000001", 64, 804, 593, h=43),
+    t("0", 984, 801, 1033, h=54, score=0.85),
+    t("Debited from", 64, 894, 272, h=35),
+    t("XXXXXXXX1111", 197, 967, 535, h=43),
+    t("F120", 936, 966, 1040, h=48),
+    t("UTR: 900000000001", 196, 1041, 554, h=37),
+    t("0", 986, 1033, 1042, h=56, score=0.65),
+    t("5", 120, 1235, 183, h=66, score=0.70),
+    t("KY", 508, 1232, 594, h=74, score=0.84),
+    t("Resend", 90, 1357, 217, h=41),
+    t("Pay Again", 268, 1375, 434, h=49),
+    t("Share", 897, 1356, 1002, h=42),
+    t("Contact PhonePe Support", 190, 1558, 669, h=49),
+    t("Powered by", 454, 1700, 648, h=48),
+    t("UPI", 413, 1756, 531, h=44),
+]
+
+
+def test_phonepe_amount_on_payee_row_beats_icon_digits():
+    found = lines(*PHONEPE_2026)
+    assert classify(found) == "upi_screenshot"
+    p = parse_upi(found, TODAY)
+    assert p.amount == Decimal("120")  # not the "5" from the Resend icon
+    assert p.merchant == "SREE GANESH STORES"
+    assert (p.date, p.utr, p.type) == (date(2026, 12, 27), "900000000001", "EXPENSE")
+    assert p.confidence >= 0.7 and not p.notes  # no "hard to read" warning for a clean screenshot
+
+
+def test_unmarked_single_digit_never_beats_a_multi_digit_amount():
+    raw = [x for x in PHONEPE_PAID if x[1] != "₹1,250"] + [t("1250", 60, 360, 260, h=40), t("5", 60, 700, h=70)]
+    assert parse_upi(lines(*raw), TODAY).amount == Decimal("1250")

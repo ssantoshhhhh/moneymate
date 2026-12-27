@@ -76,6 +76,7 @@ function helpBody(): string {
     '*Ask:* "How much did I spend this month?" · "Show my last 10 transactions"',
     '*Plan:* "Set my food budget to 5000" · "Save 10000 for a laptop by June" · "My rent is 15000 every month on the 1st"',
     '*Reports:* "Generate my December 2026 report" (Excel) or "...in PDF"',
+    '*Photos:* send a bill or a payment screenshot - add a caption like "ice cream" to say what it was for',
     '*Fix:* "undo" · "change category to Food" · "actually it was 250"',
     '',
     '*Commands:* /balance /today /week /month /income /expenses /history /categories /budget /goals /recurring /report /undo',

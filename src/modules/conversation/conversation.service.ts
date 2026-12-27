@@ -12,7 +12,7 @@ import type { OutboundMessage } from '../whatsapp/whatsapp.types.js';
 import { text, type ConversationDeps, type Ctx, type Reply } from './deps.js';
 import * as fmt from './formatters.js';
 import { IntentHandlers } from './intent-handlers.js';
-import { ReceiptHandler } from './receipt.handler.js';
+import { isReceiptConfirmation, ReceiptHandler } from './receipt.handler.js';
 import * as replies from './replies.js';
 import type { PendingState } from './state.service.js';
 
@@ -40,6 +40,13 @@ const GREETINGS = new Set([
 const YES = /^(yes|y|yeah|yep|yup|ok|okay|confirm|sure|correct|haan|ha|han|ji|right|do it)\b/i;
 const NO = /^(no|n|nope|cancel|stop|wrong|nahi|nah|don't|dont)\b/i;
 
+/** A short reply with no amount and no other meaning ("ice cream", "bought snacks"). */
+function isLabelOnly(ai: AiInterpretation, input: string): boolean {
+  if (input.split(/\s+/).length > 6) return false;
+  if (ai.intent === 'UNKNOWN') return true;
+  return ai.intent === 'CREATE_TRANSACTION' && ai.transactions.every((t) => t.amount === null);
+}
+
 function readMeta(message: MessageRow, key: string): string | undefined {
   const meta = message.metadata;
   if (meta && typeof meta === 'object' && !Array.isArray(meta)) {
@@ -61,7 +68,7 @@ export class ConversationService {
   constructor(private readonly d: ConversationDeps) {
     this.handlers = new IntentHandlers(d);
     this.commands = new CommandRouter(d, this.handlers);
-    this.receipts = new ReceiptHandler(d);
+    this.receipts = new ReceiptHandler(d, (ctx, words) => this.handleText(ctx, words, 'TEXT'));
   }
 
   async handle({ user, message, isNewUser }: ConversationInput): Promise<ConversationOutput> {
@@ -127,6 +134,11 @@ export class ConversationService {
     const clarify = pending?.payload.type === 'clarify' ? pending.payload : null;
 
     const { ai, degraded } = await this.interpret(ctx, input, source, clarify);
+    // "ice cream" while a scanned payment waits for Yes/No: it labels that payment.
+    if (isReceiptConfirmation(pending) && isLabelOnly(ai, input)) {
+      const relabelled = await this.receipts.relabel(ctx, pending, input);
+      if (relabelled) return relabelled;
+    }
     if (pending) await this.d.state.clear(ctx.user.id, pending.id);
     const sourceText = clarify ? `${clarify.text} ${input}` : input;
 

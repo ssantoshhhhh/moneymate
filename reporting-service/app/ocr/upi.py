@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
@@ -53,8 +54,29 @@ def _standalone_amount(text: str) -> tuple[Decimal, Decimal | None, bool] | None
     return v, None, False
 
 
+Candidate = tuple[OcrLine, Decimal, Decimal | None, bool]  # (line, value, alternative, had_currency_marker)
+
+
+def _amount_rank(candidates: Sequence[Candidate]):
+    """Which standalone number is the paid amount, strongest evidence first.
+
+    1. a currency marker (₹ - often OCR'd as F/Z): app icons and status-bar text never have one;
+    2. shown more than once (PhonePe prints it next to the payee and next to the debited account);
+    3. at least two digits: icons (copy, resend, arrows) are OCR'd as stray single digits;
+    4. text size, as the last tie-breaker (older layouts print the amount big on its own).
+    """
+    counts = Counter(c[1] for c in candidates)
+
+    def rank(c: Candidate) -> tuple[bool, bool, bool, float]:
+        line, value, _alt, had_marker = c
+        multi_digit = len(re.sub(r"\D", "", str(value).split(".")[0])) >= 2
+        return had_marker, counts[value] > 1, multi_digit, line.h
+
+    return rank
+
+
 def _upi_amount(lines: Sequence[OcrLine]) -> tuple[Decimal | None, float, str | None]:
-    candidates: list[tuple[OcrLine, Decimal, Decimal | None, bool]] = []
+    candidates: list[Candidate] = []
     for ln in lines:
         r = _standalone_amount(ln.text)
         if r:
@@ -64,8 +86,7 @@ def _upi_amount(lines: Sequence[OcrLine]) -> tuple[Decimal | None, float, str | 
         if inline:
             return inline[0], 0.75, None
         return None, 0.0, None
-    # The transferred amount is the biggest text on a payment screen.
-    line, value, alt, had_marker = max(candidates, key=lambda c: (c[0].h, c[3]))
+    line, value, alt, had_marker = max(candidates, key=_amount_rank(candidates))
     conf = line.score
     if alt is None:
         return value, conf, None

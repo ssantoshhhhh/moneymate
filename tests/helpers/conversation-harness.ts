@@ -47,7 +47,13 @@ export interface Harness {
   newUser(opts?: { consent?: boolean; name?: string }): Promise<UserRecord>;
   say(user: UserRecord, text: string, opts?: { at?: Date }): Promise<string[]>;
   tap(user: UserRecord, replyId: string): Promise<string[]>;
-  sendMedia(user: UserRecord, kind: 'AUDIO' | 'IMAGE', data: Buffer, mimeType: string): Promise<string[]>;
+  sendMedia(
+    user: UserRecord,
+    kind: 'AUDIO' | 'IMAGE',
+    data: Buffer,
+    mimeType: string,
+    caption?: string,
+  ): Promise<string[]>;
   lastReplies: OutboundMessage[];
   buttonIds(): string[];
   close(): Promise<void>;
@@ -134,7 +140,7 @@ export async function createHarness(
     async tap(user, replyId) {
       return bodiesOf(await deliver(user, { type: 'INTERACTIVE', reply: { id: replyId, title: replyId } }));
     },
-    async sendMedia(user, kind, data, mimeType) {
+    async sendMedia(user, kind, data, mimeType, caption) {
       const mediaId = `media-${randomUUID()}`;
       wa.putMedia({
         id: mediaId,
@@ -150,7 +156,7 @@ export async function createHarness(
             id: mediaId,
             mimeType,
             sha256: createHash('sha256').update(data).digest('base64'),
-            caption: undefined,
+            caption,
           },
         }),
       );
