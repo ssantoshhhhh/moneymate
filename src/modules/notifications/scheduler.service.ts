@@ -21,7 +21,7 @@ import { nextOccurrence, occurrencesBetween } from '../recurring/schedule.js';
 import type { ReportService } from '../reports/report.service.js';
 import type { TransactionService } from '../transactions/transaction.service.js';
 import type { UserRecord } from '../users/user.service.js';
-import type { MessageSender } from '../whatsapp/message-sender.js';
+import { SERVICE_WINDOW_MS, type MessageSender } from '../whatsapp/message-sender.js';
 import type { OutboundMessage } from '../whatsapp/whatsapp.types.js';
 import type { NotificationLogService } from './notification-log.js';
 import { buildTemplate } from './templates.js';
@@ -29,6 +29,8 @@ import { buildTemplate } from './templates.js';
 export const MONTHLY_SUMMARY_TIME = '09:00';
 
 type Template = Extract<OutboundMessage, { kind: 'template' }>;
+
+const HOUR_MS = 60 * 60 * 1000;
 
 /** Collaborators of SchedulerService (wired in container.ts). */
 export interface SchedulerServiceDeps {
@@ -66,6 +68,7 @@ export class SchedulerService {
     await run('upcoming', () => this.upcomingReminders(now));
     await run('daily', () => this.dailySummaries(now));
     await run('monthly', () => this.monthlySummaries(now));
+    await run('hourly', () => this.hourlyReminders(now));
     return results;
   }
 
@@ -258,6 +261,47 @@ export class SchedulerService {
   }
 
   // ---------------------------------------------------------------- summaries
+
+  /**
+   * Hourly "anything to log?" nudge for users who turned it on (/hourly on), once per local
+   * hour inside their chosen hours. Free-form text only: it is skipped when the 24 h WhatsApp
+   * window is closed (no paid template every hour) and when the user was active in the last hour.
+   */
+  async hourlyReminders(now: Date): Promise<number> {
+    const users = await this.active({ notificationPreference: { hourlyReminderEnabled: true } });
+    let sent = 0;
+    for (const user of users) {
+      const pref = user.notificationPreference!;
+      const time = localTime(user.timezone, now);
+      const hour = Number(time.slice(0, 2));
+      if (hour < pref.hourlyReminderStartHour || hour > pref.hourlyReminderEndHour) continue;
+      const sinceInbound = user.lastInboundAt ? now.getTime() - user.lastInboundAt.getTime() : Infinity;
+      if (sinceInbound >= SERVICE_WINDOW_MS || sinceInbound < HOUR_MS) continue;
+      const today = localDate(user.timezone, now);
+      const logId = await this.deps.notifications.claim(
+        user.id,
+        'EXPENSE_REMINDER',
+        `hourly:${user.id}:${today}T${time.slice(0, 2)}`,
+      );
+      if (!logId) continue;
+      const { summary: s } = await this.deps.finance.summary(user.id, user.currency, today, today, today);
+      const lastSeen = localTime(user.timezone, user.lastInboundAt!);
+      const body = [
+        `⏰ Quick check-in: spent or received anything since ${lastSeen}? Just reply, e.g. "tea 20", or send a list.`,
+        s.transactionCount === 0
+          ? 'Nothing recorded today yet.'
+          : `Today so far: ${formatMoney(s.netExpenses, user.currency)} spent across ${s.transactionCount} entr${s.transactionCount === 1 ? 'y' : 'ies'}.`,
+        `(/hourly off to stop · /hourly ${pref.hourlyReminderStartHour}-${pref.hourlyReminderEndHour} to change hours)`,
+      ].join('\n');
+      const outcome = await this.deps.sender.send(user, { kind: 'text', body });
+      await this.deps.notifications.complete(logId, {
+        status: outcome.status === 'blocked_outside_window' ? 'SKIPPED' : 'SENT',
+        outboundMessageId: outcome.messageId,
+      });
+      sent += 1;
+    }
+    return sent;
+  }
 
   async dailySummaries(now: Date): Promise<number> {
     const users = await this.active({ notificationPreference: { dailySummaryEnabled: true } });

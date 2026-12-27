@@ -68,9 +68,16 @@ export class SettingsService {
         | 'budgetAlertsEnabled'
         | 'recurringRemindersEnabled'
         | 'goalUpdatesEnabled'
+        | 'hourlyReminderEnabled'
+        | 'hourlyReminderStartHour'
+        | 'hourlyReminderEndHour'
       >
     >,
   ): Promise<NotificationPreference> {
+    const { hourlyReminderStartHour: from, hourlyReminderEndHour: to } = change;
+    if ((from !== undefined) !== (to !== undefined) || (from !== undefined && !isHourRange(from, to!))) {
+      throw new ValidationError('Use hours from 0 to 23, start before end, e.g. /hourly 9-21.');
+    }
     if (change.dailySummaryTime !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(change.dailySummaryTime)) {
       throw new ValidationError('Use a 24-hour time like 21:00.');
     }
@@ -112,4 +119,26 @@ export function parseClock(input: string): string | null {
   if (ap === 'am' && h === 12) h = 0;
   if (h > 23 || min > 59) return null;
   return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
+
+function isHourRange(from: number, to: number): boolean {
+  return Number.isInteger(from) && Number.isInteger(to) && from >= 0 && to <= 23 && from <= to;
+}
+
+/**
+ * "9-21", "9 to 21", "9am-9pm", "8:00-22:00" -> [startHour, endHour] (inclusive, 0-23);
+ * null when it is not an hour range.
+ */
+export function parseHourRange(input: string): [number, number] | null {
+  const m = /^(\d{1,2})(?::00)?\s*(am|pm)?\s*(?:-|to|–)\s*(\d{1,2})(?::00)?\s*(am|pm)?$/i.exec(input.trim());
+  if (!m) return null;
+  const hour = (h: string, ampm: string | undefined) => {
+    const n = Number(h);
+    if (!ampm) return n;
+    if (n < 1 || n > 12) return NaN;
+    return (n % 12) + (ampm.toLowerCase() === 'pm' ? 12 : 0);
+  };
+  const from = hour(m[1]!, m[2]);
+  const to = hour(m[3]!, m[4]);
+  return isHourRange(from, to) ? [from, to] : null;
 }

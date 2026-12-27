@@ -196,6 +196,7 @@ enum NotificationType {
   BUDGET_ALERT
   RECURRING_REMINDER
   GOAL_MILESTONE
+  EXPENSE_REMINDER
 }
 
 enum NotificationStatus {
@@ -497,6 +498,11 @@ model NotificationPreference {
   budgetAlertsEnabled       Boolean  @default(true) @map("budget_alerts_enabled")
   recurringRemindersEnabled Boolean  @default(true) @map("recurring_reminders_enabled")
   goalUpdatesEnabled        Boolean  @default(true) @map("goal_updates_enabled")
+  /// Hourly "log your expenses" nudge (opt-in via /hourly on).
+  hourlyReminderEnabled     Boolean  @default(false) @map("hourly_reminder_enabled")
+  /// Local hours (0-23, inclusive) between which hourly reminders are sent. CHECK in SQL.
+  hourlyReminderStartHour   Int      @default(9) @map("hourly_reminder_start_hour")
+  hourlyReminderEndHour     Int      @default(21) @map("hourly_reminder_end_hour")
   createdAt                 DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                 DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
