@@ -67,6 +67,14 @@ export const TEMPLATE_DEFINITIONS = {
     body: 'I recorded your recurring transaction "{{1}}" of {{2}} for {{3}}. Reply "undo" if it did not happen.',
     example: ['Netflix', '₹649', '05-01-2027'],
   },
+  /** Owner alert from scripts/start.sh when the 24-hour window is closed. */
+  service_restarted: {
+    name: 'service_restarted',
+    category: 'UTILITY',
+    language: 'en',
+    body: 'MoneyMate was restarted on {{1}}. Status: {{2}}. Reply here anytime to record transactions.',
+    example: ['27-12-2026 15:04', 'all services healthy, webhook connected'],
+  },
 } as const satisfies Record<string, TemplateDefinition>;
 
 export type TemplateName = keyof typeof TEMPLATE_DEFINITIONS;

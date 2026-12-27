@@ -1,5 +1,10 @@
 # Local development / single-VM deployment.
 #   docker compose up -d --build
+#
+# Host ports (all bound to 127.0.0.1, unique range so other projects don't collide):
+#   47100 API (webhook)   47102 reporting service   47103 PostgreSQL   47104 Redis
+# Override with HOST_PORT / REPORTING_PORT / POSTGRES_PORT / REDIS_PORT in .env.
+# Inside the compose network services keep their standard ports (postgres:5432, …).
 # Production overrides (TLS proxy, no exposed DB ports): docker-compose.prod.yml
 
 name: moneymate
@@ -24,6 +29,7 @@ x-backend-env: &backend-env
     # Only the worker process runs schedulers; the API ignores this flag.
     ENABLE_SCHEDULER: 'true'
     PORT: '9000'
+    WORKER_HEALTH_PORT: '9001'
     # The runtime image defaults to production (which refuses mock providers);
     # local compose runs in development unless .env/shell says otherwise.
     NODE_ENV: ${NODE_ENV:-development}
@@ -37,7 +43,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-moneymate}
       POSTGRES_DB: ${POSTGRES_DB:-moneymate}
     ports:
-      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
+      - '127.0.0.1:${POSTGRES_PORT:-47103}:5432'
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -51,7 +57,7 @@ services:
     restart: unless-stopped
     command: ['redis-server', '--appendonly', 'yes']
     ports:
-      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
+      - '127.0.0.1:${REDIS_PORT:-47104}:6379'
     volumes:
       - redisdata:/data
     healthcheck:
@@ -85,7 +91,7 @@ services:
     <<: *backend-env
     restart: unless-stopped
     ports:
-      - '127.0.0.1:${HOST_PORT:-9000}:9000'
+      - '127.0.0.1:${HOST_PORT:-47100}:9000'
     volumes:
       - reports:/app/storage/reports
     depends_on:
@@ -135,7 +141,7 @@ services:
     environment:
       REPORTING_SERVICE_API_KEY: ${REPORTING_SERVICE_API_KEY:-dev-only-reporting-key-change-me}
     ports:
-      - '127.0.0.1:${REPORTING_PORT:-8000}:8000'
+      - '127.0.0.1:${REPORTING_PORT:-47102}:8000'
     stop_grace_period: 20s
 
 volumes:

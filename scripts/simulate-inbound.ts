@@ -18,7 +18,7 @@ const { values } = parseArgs({
     name: { type: 'string', default: 'Dev User' },
     text: { type: 'string' },
     button: { type: 'string' },
-    url: { type: 'string', default: `http://localhost:${process.env.PORT ?? 9000}/webhooks/whatsapp` },
+    url: { type: 'string', default: `http://localhost:${process.env.PORT ?? 47100}/webhooks/whatsapp` },
   },
 });
 

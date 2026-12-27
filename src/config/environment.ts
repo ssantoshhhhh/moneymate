@@ -28,7 +28,7 @@ const booleanFromString = z.enum(['true', 'false', '1', '0']).transform((v) => v
 export const environmentSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-    PORT: z.coerce.number().int().min(1).max(65535).default(9000),
+    PORT: z.coerce.number().int().min(1).max(65535).default(47100),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
     /** Number of reverse proxies in front of the app (for req.ip / rate limiting). */
     TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
@@ -44,7 +44,7 @@ export const environmentSchema = z
 
     REDIS_URL: z
       .string()
-      .default('redis://localhost:6379')
+      .default('redis://localhost:47104')
       .refine((v) => /^rediss?:\/\//.test(v), { message: 'REDIS_URL must be a redis:// or rediss:// URL' }),
     /** Key prefix for BullMQ queues - lets several environments share one Redis. */
     QUEUE_PREFIX: z
@@ -52,7 +52,7 @@ export const environmentSchema = z
       .regex(/^[a-z0-9-]{1,32}$/)
       .default('moneymate'),
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(200).default(10),
-    WORKER_HEALTH_PORT: z.coerce.number().int().min(1).max(65535).default(9001),
+    WORKER_HEALTH_PORT: z.coerce.number().int().min(1).max(65535).default(47101),
     /** Per-user inbound message budget (messages per minute) - abuse and AI-cost protection. */
     USER_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(30),
     /** Per-IP limit on the public webhook endpoint (before signature verification). */

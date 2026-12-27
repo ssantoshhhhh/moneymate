@@ -8,18 +8,18 @@ validation fails. Template: [`.env.example`](../.env.example).
 | Variable                        | Required           | Default                      | Notes                                                                                                                                                                                                                                                        |
 | ------------------------------- | ------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `NODE_ENV`                      | no                 | `development`                | `development` \| `test` \| `production`                                                                                                                                                                                                                      |
-| `PORT`                          | no                 | `9000`                       | HTTP port inside the container                                                                                                                                                                                                                               |
+| `PORT`                          | no                 | `47100`                      | HTTP port of the API (compose pins 9000 inside the container and publishes it on `HOST_PORT`)                                                                                                                                                                |
 | `LOG_LEVEL`                     | no                 | `info`                       | pino level; `silent` for tests                                                                                                                                                                                                                               |
 | `TRUST_PROXY_HOPS`              | no                 | `0`                          | `1` behind Caddy/nginx/ALB (correct client IP for rate limiting)                                                                                                                                                                                             |
 | `SHUTDOWN_TIMEOUT_MS`           | no                 | `15000`                      | Forced exit after this during graceful shutdown                                                                                                                                                                                                              |
 | `DATABASE_URL`                  | **yes**            | —                            | `postgresql://user:pass@host:5432/db`                                                                                                                                                                                                                        |
 | `DATABASE_POOL_MAX`             | no                 | `10`                         | pg pool size per process                                                                                                                                                                                                                                     |
 | `TEST_DATABASE_URL`             | tests              | —                            | Separate DB for integration tests                                                                                                                                                                                                                            |
-| `REDIS_URL`                     | no                 | `redis://localhost:6379`     | BullMQ queues, per-user locks, rate limits                                                                                                                                                                                                                   |
+| `REDIS_URL`                     | no                 | `redis://localhost:47104`    | BullMQ queues, per-user locks, rate limits                                                                                                                                                                                                                   |
 | `TEST_REDIS_URL`                | tests              | —                            | Enables E2E tests (`npm run test:integration`)                                                                                                                                                                                                               |
 | `QUEUE_PREFIX`                  | no                 | `moneymate`                  | Redis key prefix; lets environments share one Redis                                                                                                                                                                                                          |
 | `WORKER_CONCURRENCY`            | no                 | `10`                         | Jobs processed in parallel per worker process                                                                                                                                                                                                                |
-| `WORKER_HEALTH_PORT`            | no                 | `9001`                       | Worker's internal `/health/*` port (not published)                                                                                                                                                                                                           |
+| `WORKER_HEALTH_PORT`            | no                 | `47101`                      | Worker's `/health/*` port for `npm run dev:worker` (compose pins 9001 inside the container, not published)                                                                                                                                                   |
 | `USER_RATE_LIMIT_PER_MINUTE`    | no                 | `30`                         | Inbound messages per user per minute                                                                                                                                                                                                                         |
 | `WEBHOOK_RATE_LIMIT_PER_MINUTE` | no                 | `1200`                       | Per-IP limit on the public webhook (before HMAC check)                                                                                                                                                                                                       |
 | `WHATSAPP_PROVIDER`             | no                 | `mock`                       | `meta` in production (mock is rejected)                                                                                                                                                                                                                      |
@@ -63,6 +63,21 @@ validation fails. Template: [`.env.example`](../.env.example).
   refuses to start with them.
 - Secrets are redacted from logs by path (`src/shared/utils/logger.ts`) and are
   never included in error responses.
+
+## Host ports (docker compose on your Mac)
+
+Everything is published on `127.0.0.1` only, in a range other projects are unlikely to use:
+
+| Port    | Service                                   | Variable             |
+| ------- | ----------------------------------------- | -------------------- |
+| `47100` | API / WhatsApp webhook                    | `HOST_PORT`          |
+| `47101` | Worker health (`npm run dev:worker` only) | `WORKER_HEALTH_PORT` |
+| `47102` | Reporting service                         | `REPORTING_PORT`     |
+| `47103` | PostgreSQL                                | `POSTGRES_PORT`      |
+| `47104` | Redis                                     | `REDIS_PORT`         |
+
+Inside the compose network the services keep their standard ports (`postgres:5432`, `redis:6379`,
+`reporting-service:8000`, API `9000`). The public tunnel must point at `http://localhost:47100`.
 
 ## Reporting service: local OCR
 

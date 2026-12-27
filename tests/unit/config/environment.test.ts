@@ -6,14 +6,14 @@ const base = { DATABASE_URL: 'postgresql://u:p@localhost:5432/db' };
 describe('parseEnvironment', () => {
   it('applies documented defaults', () => {
     const env = parseEnvironment({ ...base });
-    expect(env.PORT).toBe(9000);
+    expect(env.PORT).toBe(47100);
     expect(env.NODE_ENV).toBe('development');
     expect(env.APP_TIMEZONE).toBe('Asia/Kolkata');
     expect(env.DEFAULT_CURRENCY).toBe('INR');
     expect(env.WHATSAPP_PROVIDER).toBe('mock');
     expect(env.AI_PROVIDER).toBe('rules');
     expect(env.ENABLE_SCHEDULER).toBe(false);
-    expect(env.REDIS_URL).toBe('redis://localhost:6379');
+    expect(env.REDIS_URL).toBe('redis://localhost:47104');
     expect(env.QUEUE_PREFIX).toBe('moneymate');
   });
 

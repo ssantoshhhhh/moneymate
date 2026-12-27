@@ -93,14 +93,14 @@ npm test                         # unit (+ integration auto-skipped without TEST
 
 docker compose up -d postgres
 docker compose exec postgres createdb -U moneymate moneymate_test
-export TEST_DATABASE_URL=postgresql://moneymate:moneymate@localhost:5432/moneymate_test
-export TEST_REDIS_URL=redis://localhost:6379
+export TEST_DATABASE_URL=postgresql://moneymate:moneymate@localhost:47103/moneymate_test
+export TEST_REDIS_URL=redis://localhost:47104
 DATABASE_URL=$TEST_DATABASE_URL npx prisma migrate deploy
 DATABASE_URL=$TEST_DATABASE_URL npm run db:seed
 npm run test:integration          # tests/integration + tests/e2e
 
 # live renderer (compose reporting-service on :8000)
-export TEST_REPORTING_URL=http://localhost:8000
+export TEST_REPORTING_URL=http://localhost:47102
 npm run test:integration
 
 # Python service

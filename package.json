@@ -29,6 +29,8 @@
     "db:seed": "tsx prisma/seed.ts",
     "postinstall": "prisma generate",
     "fixtures:reports": "tsx scripts/generate-report-fixtures.ts",
+    "up": "bash scripts/start.sh",
+    "down": "bash scripts/stop.sh",
     "test:reporting": "cd reporting-service && .venv/bin/python -m pytest -q",
     "lint:reporting": "cd reporting-service && .venv/bin/ruff check . && .venv/bin/ruff format --check .",
     "load-test": "tsx scripts/load-test.ts",

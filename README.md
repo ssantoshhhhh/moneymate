@@ -72,9 +72,9 @@ npm install                     # also runs `prisma generate`
 docker compose up -d postgres redis reporting-service
 npm run db:migrate:deploy       # apply migrations
 npm run db:seed                 # system categories (idempotent)
-npm run dev                     # API on http://localhost:9000
+npm run dev                     # API on http://localhost:47100
 npm run dev:worker              # in a second terminal
-curl localhost:9000/health/ready
+curl localhost:47100/health/ready
 ```
 
 ### Chat with the bot locally (no Meta account needed)
@@ -101,7 +101,7 @@ OpenAI credentials (the test suite covers them with fixtures).
 ```bash
 docker compose up -d --build    # postgres, redis, reporting-service, migrate (one-shot), backend, worker
 docker compose ps
-curl localhost:9000/health/ready
+curl localhost:47100/health/ready
 npm run simulate -- --text "hi"
 docker compose exec worker cat storage/mock-whatsapp-outbox.jsonl
 docker compose logs -f backend worker
@@ -199,7 +199,7 @@ npm run whatsapp:send-test -- --to <your number, digits only> --template hello_w
 # -> "Accepted by Meta: wamid...." and the message arrives on your phone
 
 npm run dev & npm run dev:worker &
-cloudflared tunnel --url http://localhost:9000    # or: ngrok http 9000
+cloudflared tunnel --url http://localhost:47100    # or: ngrok http 47100
 # Meta → WhatsApp → Configuration → Webhook:
 #   Callback URL  https://<tunnel-host>/webhooks/whatsapp
 #   Verify token  <WHATSAPP_VERIFY_TOKEN>  → "Verify and save", subscribe to "messages"

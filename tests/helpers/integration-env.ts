@@ -13,7 +13,7 @@ export function integrationEnv(overrides: Record<string, string> = {}): Environm
     NODE_ENV: 'test',
     LOG_LEVEL: 'silent',
     DATABASE_URL: TEST_DATABASE_URL ?? '',
-    REDIS_URL: TEST_REDIS_URL ?? 'redis://localhost:6379',
+    REDIS_URL: TEST_REDIS_URL ?? 'redis://localhost:47104',
     QUEUE_PREFIX: `mmtest-${randomBytes(4).toString('hex')}`,
     WHATSAPP_PROVIDER: 'mock',
     WHATSAPP_APP_SECRET: TEST_APP_SECRET,

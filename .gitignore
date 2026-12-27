@@ -12,3 +12,6 @@ storage/
 reporting-service/.venv/
 __pycache__/
 reporting-service/.pytest_cache/
+
+# scripts/start.sh runtime state (tunnel pid, URL, log)
+.run/

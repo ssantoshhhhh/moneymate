@@ -19,7 +19,7 @@ const { values } = parseArgs({
     users: { type: 'string', default: '50' },
     messages: { type: 'string', default: '10' },
     concurrency: { type: 'string', default: '25' },
-    url: { type: 'string', default: `http://localhost:${process.env.PORT ?? 9000}/webhooks/whatsapp` },
+    url: { type: 'string', default: `http://localhost:${process.env.PORT ?? 47100}/webhooks/whatsapp` },
     timeout: { type: 'string', default: '180' },
   },
 });
