@@ -79,6 +79,23 @@ Everything is published on `127.0.0.1` only, in a range other projects are unlik
 Inside the compose network the services keep their standard ports (`postgres:5432`, `redis:6379`,
 `reporting-service:8000`, API `9000`). The public tunnel must point at `http://localhost:47100`.
 
+## Start / stop scripts
+
+`scripts/start.sh` (`npm run up`) starts Docker Desktop if needed, runs `docker compose up -d`
+(`--build` rebuilds images), waits until all five containers are healthy, starts a cloudflared
+quick tunnel to port 47100 (reused if it is still healthy), points Meta's webhook at the tunnel URL
+(Meta verifies it with `WHATSAPP_VERIFY_TOKEN`), and sends a WhatsApp message to `NOTIFY_WA_ID`.
+Any failure sends a "failed to start" alert instead. Runtime state lives in `.run/` (tunnel pid,
+URL, log). `scripts/stop.sh` (`npm run down`) stops the tunnel and the containers; data is kept.
+
+| Variable          | Meaning                                                                                         |
+| ----------------- | ----------------------------------------------------------------------------------------------- |
+| `NOTIFY_WA_ID`    | Your WhatsApp number (digits with country code) - receives the start / failure alerts           |
+| `NOTIFY_TEMPLATE` | Approved template used when you have not messaged the bot in 24 h (default `service_restarted`) |
+
+WhatsApp allows free-form text only within 24 hours of your last message to the bot; outside that the
+alert needs the `service_restarted` template to be approved (`npm run whatsapp:templates -- --create`).
+
 ## Reporting service: local OCR
 
 Set in `reporting-service/Dockerfile`. Override them only if you change the baked-in models.

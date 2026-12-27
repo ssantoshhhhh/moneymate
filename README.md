@@ -111,6 +111,8 @@ docker compose logs -f backend worker
 
 | Command                                                 | Purpose                                                                               |
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `npm run up` (`scripts/start.sh [--build]`)             | Start everything on this Mac: Docker, services, tunnel, Meta webhook + WhatsApp alert |
+| `npm run down` (`scripts/stop.sh`)                      | Stop the tunnel and containers (data kept)                                            |
 | `npm run dev` / `npm run dev:worker`                    | API / worker in watch mode (tsx)                                                      |
 | `npm run build` / `npm start` / `npm run start:worker`  | Compile to `dist/` / run compiled API / worker                                        |
 | `npm run simulate -- --text "hi"`                       | Send a signed fake inbound message to the local API                                   |
