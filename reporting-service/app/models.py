@@ -175,3 +175,32 @@ class ReportPayload(Strict):
     recurring: Recurring
     observations: list[str]
     excludedForeignCurrency: list[ForeignRow]
+
+
+# --------------------------------------------------------------------------- OCR
+
+class OcrReceiptResponse(BaseModel):
+    """Result of POST /ocr/receipt (mirrored by src/modules/ai/local-ocr.client.ts).
+
+    Money is a plain decimal string ("1250.00"); dates are ISO YYYY-MM-DD.
+    Every extracted field is nullable: the parser reports what it could read
+    and never guesses a value it did not see.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    detected_kind: Literal["upi_screenshot", "receipt", "unknown"]
+    amount: Optional[str] = Field(default=None, pattern=r"^\d{1,13}(\.\d{1,4})?$")
+    currency: Optional[str] = Field(default=None, pattern=r"^[A-Z]{3}$")
+    type: Optional[Literal["EXPENSE", "INCOME"]] = None
+    merchant: Optional[str] = Field(default=None, max_length=120)
+    date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_text: Optional[str] = Field(default=None, max_length=80)
+    reference: Optional[str] = Field(default=None, max_length=64)
+    utr: Optional[str] = Field(default=None, pattern=r"^\d{12}$")
+    tax_amount: Optional[str] = Field(default=None, pattern=r"^\d{1,13}(\.\d{1,4})?$")
+    payment_method: Optional[Literal["UPI", "CASH", "DEBIT_CARD", "CREDIT_CARD"]] = None
+    confidence: float = Field(ge=0, le=1)
+    notes: list[str] = Field(default_factory=list, max_length=10)
+    raw_text: str = Field(default="", max_length=5000)
+    line_count: int = Field(ge=0)

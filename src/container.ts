@@ -10,6 +10,8 @@ import { createQueues, type Queues } from './jobs/queues.js';
 import { InboundRecovery } from './jobs/recovery.js';
 import { AccountService } from './modules/accounts/account.service.js';
 import type { AiProvider } from './modules/ai/ai.provider.js';
+import { HybridRulesOcrProvider } from './modules/ai/hybrid-rules-ocr.provider.js';
+import { LocalOcrClient } from './modules/ai/local-ocr.client.js';
 import { MockAiProvider } from './modules/ai/mock.provider.js';
 import { OpenAiProvider } from './modules/ai/openai.provider.js';
 import { RulesAiProvider } from './modules/ai/rules.provider.js';
@@ -84,6 +86,8 @@ export interface ContainerOverrides {
   reportingClient?: ReportingClient;
 }
 
+const OCR_TIMEOUT_CAP_MS = 60_000;
+
 function createAi(env: Environment, logger: Logger): AiProvider {
   if (env.AI_PROVIDER === 'openai' && env.OPENAI_API_KEY && env.OPENAI_MODEL) {
     return new OpenAiProvider(
@@ -97,7 +101,18 @@ function createAi(env: Environment, logger: Logger): AiProvider {
       logger,
     );
   }
-  return env.AI_PROVIDER === 'mock' ? new MockAiProvider() : new RulesAiProvider();
+  if (env.AI_PROVIDER === 'mock') return new MockAiProvider();
+  if (env.AI_PROVIDER === 'rules' && env.REPORTING_SERVICE_URL && env.REPORTING_SERVICE_API_KEY) {
+    // Rules for text + local OCR in the reporting service for receipt photos.
+    // OCR is capped at 60 s so it finishes well inside the 90 s per-user lock.
+    const ocr = new LocalOcrClient(
+      env.REPORTING_SERVICE_URL,
+      env.REPORTING_SERVICE_API_KEY,
+      Math.min(env.REPORTING_TIMEOUT_MS, OCR_TIMEOUT_CAP_MS),
+    );
+    return new HybridRulesOcrProvider(ocr, logger);
+  }
+  return new RulesAiProvider();
 }
 
 /**

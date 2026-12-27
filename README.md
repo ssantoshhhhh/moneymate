@@ -12,24 +12,25 @@ detailed Excel/PDF reports — all inside WhatsApp. No app, no dashboard.
 
 ## What it does
 
-| Say / send                                                                                                                              | MoneyMate                                                                  |
-| --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| "Paid 200 to groceries" · "Got 20k from my internship" · "Yesterday 100 on snacks and 60 on tea"                                        | Records it (category, date, description) with an ↩️ Undo button            |
-| Your whole day in one message, one item per line (`groceries 200` / `lunch 150` / `auto 60` …; start with "Yesterday" to date them all) | One transaction per line, one summary reply, one Undo for the batch        |
-| "Spent on petrol"                                                                                                                       | Asks how much - never invents an amount                                    |
-| "Paid dad 2000" · a re-sent list                                                                                                        | Shows what it understood and asks for confirmation first                   |
-| Voice notes · receipt photos                                                                                                            | Optional (needs `AI_PROVIDER=openai`); otherwise asks you to type it       |
-| "Transferred 5000 to my savings account" · "Got a refund of 500"                                                                        | Linked transfer legs / refunds, never counted as income or spending        |
-| "change category to Groceries" · "actually it was 250" · "undo"                                                                         | Corrects or removes, with an audit trail                                   |
-| "How much did I spend this month?" · "biggest expense?" · "compare with last month"                                                     | Exact, decimal-safe answers from the ledger                                |
-| "Set my food budget to 5000"                                                                                                            | Monthly budget; alerts once each at 50 / 80 / 100 %                        |
-| "My rent is 15000 every month on the 1st"                                                                                               | Reminder-first recurring payment (or auto-record)                          |
-| "Save 10000 for a laptop by June" · "Add 2000 to my laptop goal"                                                                        | Goal tracking with milestones                                              |
-| "Generate my December 2026 report in Excel" · "…from 01-11-2026 to 15-12-2026" · "…in PDF"                                              | Verified 8-sheet workbook / PDF statement delivered as a WhatsApp document |
-| "Where am I spending most?"                                                                                                             | Grounded insights (every number checked against your data)                 |
-| /balance /today /week /month /income /expenses /history /categories /budget /goals /recurring /report /reports /undo                    | Instant commands (no AI)                                                   |
-| /settings /currency /timezone /name /daily 21:00 /monthly /alerts /reminders /accounts /addaccount /addcategory                         | Preferences                                                                |
-| /privacy /export /delete /canceldelete                                                                                                  | Your data, your control                                                    |
+| Say / send                                                                                                                              | MoneyMate                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| "Paid 200 to groceries" · "Got 20k from my internship" · "Yesterday 100 on snacks and 60 on tea"                                        | Records it (category, date, description) with an ↩️ Undo button                   |
+| Your whole day in one message, one item per line (`groceries 200` / `lunch 150` / `auto 60` …; start with "Yesterday" to date them all) | One transaction per line, one summary reply, one Undo for the batch               |
+| "Spent on petrol"                                                                                                                       | Asks how much - never invents an amount                                           |
+| "Paid dad 2000" · a re-sent list                                                                                                        | Shows what it understood and asks for confirmation first                          |
+| A receipt photo · a PhonePe / Google Pay / Paytm screenshot                                                                             | Read locally (no AI service): amount, payee, date, UTR - then asks you to confirm |
+| Voice notes                                                                                                                             | Optional (needs `AI_PROVIDER=openai`); otherwise asks you to type it              |
+| "Transferred 5000 to my savings account" · "Got a refund of 500"                                                                        | Linked transfer legs / refunds, never counted as income or spending               |
+| "change category to Groceries" · "actually it was 250" · "undo"                                                                         | Corrects or removes, with an audit trail                                          |
+| "How much did I spend this month?" · "biggest expense?" · "compare with last month"                                                     | Exact, decimal-safe answers from the ledger                                       |
+| "Set my food budget to 5000"                                                                                                            | Monthly budget; alerts once each at 50 / 80 / 100 %                               |
+| "My rent is 15000 every month on the 1st"                                                                                               | Reminder-first recurring payment (or auto-record)                                 |
+| "Save 10000 for a laptop by June" · "Add 2000 to my laptop goal"                                                                        | Goal tracking with milestones                                                     |
+| "Generate my December 2026 report in Excel" · "…from 01-11-2026 to 15-12-2026" · "…in PDF"                                              | Verified 8-sheet workbook / PDF statement delivered as a WhatsApp document        |
+| "Where am I spending most?"                                                                                                             | Grounded insights (every number checked against your data)                        |
+| /balance /today /week /month /income /expenses /history /categories /budget /goals /recurring /report /reports /undo                    | Instant commands (no AI)                                                          |
+| /settings /currency /timezone /name /daily 21:00 /monthly /alerts /reminders /accounts /addaccount /addcategory                         | Preferences                                                                       |
+| /privacy /export /delete /canceldelete                                                                                                  | Your data, your control                                                           |
 
 ## Processes
 
@@ -224,6 +225,14 @@ amount. Measure it with `npm run eval:ai` (93/93 on the labelled set).
 model only interprets; every amount must appear in the user's words, dates are
 re-resolved deterministically, and all arithmetic stays in the backend. If the
 API fails, the rules engine answers instead.
+
+**Receipt photos and UPI screenshots without AI:** with the default
+`AI_PROVIDER=rules`, images are read by the reporting service itself
+(`POST /ocr/receipt`: PaddleOCR on CPU plus deterministic parsers). Nothing
+leaves your server, images are never written to disk, and every scan is shown
+back for a Yes/No confirmation before it is recorded. Rebuild the reporting
+image after pulling (`docker compose build reporting-service`); the OCR models
+are downloaded at build time.
 
 ## Reports
 

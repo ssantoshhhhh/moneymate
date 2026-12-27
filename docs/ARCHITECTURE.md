@@ -271,7 +271,7 @@ implementing `WhatsAppProvider` + a webhook parser; no business code changes.
 flowchart TD
   IN[Inbound message] --> T{type}
   T -- audio --> STT[download → transcribe] --> TXT
-  T -- image --> OCR[download → sha256 dedupe → vision receipt extract] --> CONF
+  T -- image --> OCR[download → sha256 dedupe → local OCR or vision receipt extract] --> CONF
   T -- interactive reply --> BTN[resolve ConversationState by context id] --> EXEC
   T -- text --> TXT[text]
   TXT --> CS{open ConversationState?}

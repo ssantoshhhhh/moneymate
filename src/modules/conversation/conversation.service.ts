@@ -458,6 +458,9 @@ export class ConversationService {
         ),
       ];
     }
+    const isScreenshot = r.kind === 'upi_screenshot';
+    const txType = r.type ?? 'EXPENSE';
+    const what = isScreenshot ? 'payment' : 'receipt';
     if (!r.is_receipt)
       return [
         text(
@@ -467,7 +470,7 @@ export class ConversationService {
     if (!r.total_amount || money(r.total_amount).lte(0)) {
       return [
         text(
-          `I could read the receipt${r.merchant ? ` from ${r.merchant}` : ''} but not the total. Please type it, e.g. "Spent 450 at ${r.merchant ?? 'the shop'}".`,
+          `I could read the ${what}${r.merchant ? ` ${isScreenshot ? 'with' : 'from'} ${r.merchant}` : ''} but not the ${isScreenshot ? 'amount' : 'total'}. Please type it, e.g. "${txType === 'INCOME' ? `Received 450 from ${r.merchant ?? 'Ramesh'}` : `Spent 450 at ${r.merchant ?? 'the shop'}`}".`,
         ),
       ];
     }
@@ -479,15 +482,14 @@ export class ConversationService {
     else
       notes.push(
         r.date
-          ? `The receipt date (${r.date}) looks wrong, so I used today.`
-          : 'No date found on the receipt, so I used today.',
+          ? `The ${what} date (${r.date}) looks wrong, so I used today.`
+          : `No date found on the ${what}, so I used today.`,
       );
 
     const kindHint =
-      r.category ?? guessCategory(`${r.merchant ?? ''} ${r.items.map((i) => i.name).join(' ')}`, 'EXPENSE');
+      r.category ?? guessCategory(`${r.merchant ?? ''} ${r.items.map((i) => i.name).join(' ')}`, txType);
     const cat =
-      (await this.d.categories.resolve(user.id, kindHint, 'EXPENSE')) ??
-      (await this.d.categories.other('EXPENSE'));
+      (await this.d.categories.resolve(user.id, kindHint, txType)) ?? (await this.d.categories.other(txType));
     const description =
       (r.merchant
         ? `${r.merchant}${
@@ -501,9 +503,9 @@ export class ConversationService {
         : r.items
             .slice(0, 3)
             .map((i) => i.name)
-            .join(', ')) || 'Receipt';
+            .join(', ')) || (isScreenshot ? 'UPI payment' : 'Receipt');
     const draft: TransactionDraft = {
-      type: 'EXPENSE',
+      type: txType,
       amount: toAmountString(r.total_amount),
       currency: r.currency ?? user.currency,
       categoryId: cat.id,
@@ -525,11 +527,12 @@ export class ConversationService {
       originMessageId: message.id,
     });
     const lines = [
-      '🧾 *Receipt scanned*',
+      isScreenshot ? '📲 *Payment screenshot read*' : '🧾 *Receipt scanned*',
       '',
-      `Merchant: ${r.merchant ?? 'not found'}`,
-      `Total: ${formatMoney(draft.amount, draft.currency)}`,
+      `${isScreenshot ? (txType === 'INCOME' ? 'From' : 'Paid to') : 'Merchant'}: ${r.merchant ?? 'not found'}`,
+      `${isScreenshot ? 'Amount' : 'Total'}: ${formatMoney(draft.amount, draft.currency)}`,
       `Date: ${formatDate(date)}`,
+      ...(r.reference ? [`Ref: ${r.reference}`] : []),
       ...(r.tax_amount ? [`Tax: ${formatMoney(r.tax_amount, draft.currency)}`] : []),
       ...(r.payment_method ? [`Paid by: ${r.payment_method.replace('_', ' ').toLowerCase()}`] : []),
       `Category: ${cat.name}`,
@@ -546,7 +549,7 @@ export class ConversationService {
       ...(notes.length ? ['', ...notes] : []),
       ...(r.confidence < 0.7 ? ['', '⚠️ The photo was hard to read. Please check the total carefully.'] : []),
       '',
-      'Record this expense?',
+      txType === 'INCOME' ? 'Record this income?' : 'Record this expense?',
     ];
     return [
       buttons(lines.join('\n'), [

@@ -276,6 +276,14 @@ export const receiptSchema = z.object({
   category: nstr,
   items: z.array(z.object({ name: str, amount: amountStr })).max(50),
   confidence: z.number().min(0).max(1),
+  // Optional - filled by the local OCR provider only (not part of the OpenAI
+  // JSON schema below, whose output omits them and so means "expense receipt").
+  /** UPI screenshots can show money received; absent = EXPENSE. */
+  type: z.enum(['EXPENSE', 'INCOME']).nullable().optional(),
+  /** What the image was: a paper receipt or a payment-app screenshot. */
+  kind: z.enum(['receipt', 'upi_screenshot']).nullable().optional(),
+  /** UPI UTR / transaction id shown on a payment screenshot. */
+  reference: z.string().max(64).nullable().optional(),
 });
 export type ReceiptExtraction = z.infer<typeof receiptSchema>;
 

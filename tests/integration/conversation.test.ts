@@ -594,6 +594,53 @@ describe.skipIf(!hasDbAndRedis)('conversation engine (PostgreSQL)', () => {
         await r.close();
       }
     });
+
+    it('reads a UPI screenshot with local OCR, records income after confirmation, and dedupes', async () => {
+      const { HybridRulesOcrProvider } = await import('../../src/modules/ai/hybrid-rules-ocr.provider.js');
+      const ocr = {
+        calls: 0,
+        async readReceipt() {
+          this.calls++;
+          return {
+            detected_kind: 'upi_screenshot' as const,
+            amount: '2000.00',
+            currency: 'INR',
+            type: 'INCOME' as const,
+            merchant: 'PRIYA SHARMA',
+            date: addDays(today, -1),
+            date_text: null,
+            reference: '512345678902',
+            utr: '512345678902',
+            tax_amount: null,
+            payment_method: 'UPI' as const,
+            confidence: 0.95,
+            notes: [],
+            raw_text: '',
+            line_count: 9,
+          };
+        },
+      };
+      const r = await createHarness({}, { ai: new HybridRulesOcrProvider(ocr) });
+      try {
+        const u = await r.newUser();
+        expect((await r.say(u, 'paid 200 to groceries'))[0]).toContain('Expense recorded');
+        const image = Buffer.from('fake-phonepe-screenshot');
+        const [scan] = await r.sendMedia(u, 'IMAGE', image, 'image/jpeg');
+        expect(scan).toContain('Payment screenshot read');
+        expect(scan).toContain('From: PRIYA SHARMA');
+        expect(scan).toContain('₹2,000');
+        expect(scan).toContain('Ref: 512345678902');
+        expect(scan).toContain('Record this income?');
+        await r.tap(u, r.buttonIds()[0]!);
+        const t = await r.c.db.transaction.findFirstOrThrow({ where: { userId: u.id, type: 'INCOME' } });
+        expect(t).toMatchObject({ source: 'RECEIPT', merchant: 'PRIYA SHARMA', paymentMethod: 'UPI' });
+        expect(t.amount.toString()).toBe('2000');
+        expect((await r.sendMedia(u, 'IMAGE', image, 'image/jpeg'))[0]).toContain('already recorded');
+        expect(ocr.calls).toBe(1); // the duplicate is caught by hash before OCR runs
+      } finally {
+        await r.close();
+      }
+    });
   });
 
   describe('AI resilience', () => {
