@@ -1,4 +1,5 @@
 """PDF financial statement (ReportLab), sharing the Excel visual identity."""
+
 from __future__ import annotations
 
 import io
@@ -105,18 +106,33 @@ def pct(r: Decimal | None) -> str:
 def generate_pdf(p: ReportPayload) -> bytes:
     m, s, cur = p.meta, p.summary, p.meta.currency
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=16 * mm, rightMargin=16 * mm, topMargin=18 * mm, bottomMargin=16 * mm,
-                            title=m.title, author="MoneyMate", subject=f"{m.startDate:%d-%m-%Y} to {m.endDate:%d-%m-%Y}")
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=16 * mm,
+        rightMargin=16 * mm,
+        topMargin=18 * mm,
+        bottomMargin=16 * mm,
+        title=m.title,
+        author="MoneyMate",
+        subject=f"{m.startDate:%d-%m-%Y} to {m.endDate:%d-%m-%Y}",
+    )
     h1 = ParagraphStyle("h1", fontName=FONT_BOLD, fontSize=18, leading=23, textColor=_c(theme.PRIMARY), spaceAfter=6)
-    h2 = ParagraphStyle("h2", fontName=FONT_BOLD, fontSize=12.5, textColor=_c(theme.PRIMARY), spaceBefore=10, spaceAfter=6)
+    h2 = ParagraphStyle(
+        "h2", fontName=FONT_BOLD, fontSize=12.5, textColor=_c(theme.PRIMARY), spaceBefore=10, spaceAfter=6
+    )
     body = ParagraphStyle("body", fontName=FONT, fontSize=9.5, leading=13, textColor=_c(theme.TEXT), alignment=TA_LEFT)
     muted = ParagraphStyle("muted", parent=body, textColor=_c(theme.MUTED), fontSize=8.5)
 
     generated = datetime.fromisoformat(m.generatedAt.replace("Z", "+00:00")).astimezone(ZoneInfo(m.timezone))
     story: list = [
         Paragraph(escape(m.title), h1),
-        Paragraph(f"Period: {m.startDate:%d-%m-%Y} to {m.endDate:%d-%m-%Y} &nbsp;·&nbsp; Generated {generated:%d-%m-%Y %H:%M} ({m.timezone})"
-                  + (f" &nbsp;·&nbsp; {escape(m.userDisplayName)}" if m.userDisplayName else ""), muted),
+        Paragraph(
+            f"Period: {m.startDate:%d-%m-%Y} to {m.endDate:%d-%m-%Y}"
+            f" &nbsp;·&nbsp; Generated {generated:%d-%m-%Y %H:%M} ({m.timezone})"
+            + (f" &nbsp;·&nbsp; {escape(m.userDisplayName)}" if m.userDisplayName else ""),
+            muted,
+        ),
         Spacer(1, 8),
         Paragraph("Executive summary", h2),
     ]
@@ -127,29 +143,47 @@ def generate_pdf(p: ReportPayload) -> bytes:
         ["Refunds", money(s.totalRefunds, cur), "Transfers (excluded)", money(s.totalTransfersOut, cur)],
         ["Transactions", str(s.transactionCount), "Avg. daily expense", money(s.averageDailyExpense, cur)],
         ["Opening balance", money(s.openingBalance, cur), "Closing balance", money(s.closingBalance, cur)],
-        ["Highest expense", money(s.highestExpense.amount, cur) if s.highestExpense else "-", "Top category", s.highestExpenseCategory or "-"],
+        [
+            "Highest expense",
+            money(s.highestExpense.amount, cur) if s.highestExpense else "-",
+            "Top category",
+            s.highestExpenseCategory or "-",
+        ],
     ]
     t = Table(rows, colWidths=[36 * mm, 46 * mm, 40 * mm, 46 * mm])
-    t.setStyle(TableStyle([
-        ("FONT", (0, 0), (-1, -1), FONT, 9.5),
-        ("FONT", (0, 0), (0, -1), FONT_BOLD, 9.5),
-        ("FONT", (2, 0), (2, -1), FONT_BOLD, 9.5),
-        ("ALIGN", (1, 0), (1, -1), "RIGHT"),
-        ("ALIGN", (3, 0), (3, -1), "RIGHT"),
-        ("ROWBACKGROUNDS", (0, 0), (-1, -1), [colors.white, _c(theme.ROW_ALT)]),
-        ("BOX", (0, 0), (-1, -1), 0.5, _c(theme.GRID)),
-        ("INNERGRID", (0, 0), (-1, -1), 0.25, _c(theme.GRID)),
-        ("TEXTCOLOR", (1, 1), (1, 1), _c(theme.INCOME if s.netCashFlow >= 0 else theme.EXPENSE)),
-        ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-    ]))
-    story += [t, Paragraph(f"Balances: {escape(s.balanceNote)} Transfers between own accounts are excluded from income and expenses; refunds reduce net expenses.", muted)]
+    t.setStyle(
+        TableStyle(
+            [
+                ("FONT", (0, 0), (-1, -1), FONT, 9.5),
+                ("FONT", (0, 0), (0, -1), FONT_BOLD, 9.5),
+                ("FONT", (2, 0), (2, -1), FONT_BOLD, 9.5),
+                ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+                ("ALIGN", (3, 0), (3, -1), "RIGHT"),
+                ("ROWBACKGROUNDS", (0, 0), (-1, -1), [colors.white, _c(theme.ROW_ALT)]),
+                ("BOX", (0, 0), (-1, -1), 0.5, _c(theme.GRID)),
+                ("INNERGRID", (0, 0), (-1, -1), 0.25, _c(theme.GRID)),
+                ("TEXTCOLOR", (1, 1), (1, 1), _c(theme.INCOME if s.netCashFlow >= 0 else theme.EXPENSE)),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    story += [
+        t,
+        Paragraph(
+            f"Balances: {escape(s.balanceNote)} Transfers between own accounts are excluded from income and"
+            " expenses; refunds reduce net expenses.",
+            muted,
+        ),
+    ]
 
     if s.transactionCount:
         story.append(KeepTogether([Paragraph("Income and expenses", h2), _bar(s.totalIncome, s.netExpenses, cur)]))
         if p.categoryBreakdown:
             story.append(KeepTogether([Paragraph("Spending by category", h2), _pie(p)]))
             cat_rows = [["Category", "Spent", "Share", "Count", "Highest"]] + [
-                [c.category, money(c.net, cur), pct(c.share), str(c.count), money(c.highest, cur)] for c in p.categoryBreakdown
+                [c.category, money(c.net, cur), pct(c.share), str(c.count), money(c.highest, cur)]
+                for c in p.categoryBreakdown
             ]
             ct = Table(cat_rows, colWidths=[52 * mm, 34 * mm, 22 * mm, 18 * mm, 34 * mm], repeatRows=1)
             ct.setStyle(_grid_style(len(cat_rows)))
@@ -158,7 +192,8 @@ def generate_pdf(p: ReportPayload) -> bytes:
         if p.budgets.available:
             story.append(Paragraph("Budgets", h2))
             brows = [["Month", "Category", "Budget", "Spent", "Used", "Status"]] + [
-                [b.month, b.category, money(b.allocated, cur), money(b.actual, cur), pct(b.utilisation), b.status] for b in p.budgets.rows
+                [b.month, b.category, money(b.allocated, cur), money(b.actual, cur), pct(b.utilisation), b.status]
+                for b in p.budgets.rows
             ]
             bt = Table(brows, colWidths=[28 * mm, 34 * mm, 28 * mm, 28 * mm, 18 * mm, 24 * mm], repeatRows=1)
             style = _grid_style(len(brows), first_numeric_col=2)
@@ -188,16 +223,18 @@ def generate_pdf(p: ReportPayload) -> bytes:
 
 
 def _grid_style(n: int, first_numeric_col: int = 1) -> TableStyle:
-    return TableStyle([
-        ("FONT", (0, 0), (-1, -1), FONT, 8.5),
-        ("FONT", (0, 0), (-1, 0), FONT_BOLD, 8.5),
-        ("BACKGROUND", (0, 0), (-1, 0), _c(theme.PRIMARY)),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("ROWBACKGROUNDS", (0, 1), (-1, n - 1), [colors.white, _c(theme.ROW_ALT)]),
-        ("ALIGN", (first_numeric_col, 1), (-1, -1), "RIGHT"),
-        ("BOX", (0, 0), (-1, -1), 0.5, _c(theme.GRID)),
-        ("INNERGRID", (0, 0), (-1, -1), 0.25, _c(theme.GRID)),
-    ])
+    return TableStyle(
+        [
+            ("FONT", (0, 0), (-1, -1), FONT, 8.5),
+            ("FONT", (0, 0), (-1, 0), FONT_BOLD, 8.5),
+            ("BACKGROUND", (0, 0), (-1, 0), _c(theme.PRIMARY)),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("ROWBACKGROUNDS", (0, 1), (-1, n - 1), [colors.white, _c(theme.ROW_ALT)]),
+            ("ALIGN", (first_numeric_col, 1), (-1, -1), "RIGHT"),
+            ("BOX", (0, 0), (-1, -1), 0.5, _c(theme.GRID)),
+            ("INNERGRID", (0, 0), (-1, -1), 0.25, _c(theme.GRID)),
+        ]
+    )
 
 
 def _bar(income: Decimal, expenses: Decimal, cur: str) -> Drawing:
@@ -239,16 +276,18 @@ def _pie(p: ReportPayload) -> Drawing:
         pie.slices[i].strokeColor = colors.white
     d.add(pie)
     total = sum(values)
-    for i, (lab, v) in enumerate(zip(labels, values)):
+    for i, (lab, v) in enumerate(zip(labels, values, strict=True)):
         y = 52 * mm - i * 6.5 * mm
         d.add(String(72 * mm, y, "■", fontName=FONT, fontSize=10, fillColor=_c(PIE_COLORS[i % len(PIE_COLORS)])))
-        d.add(String(77 * mm, y, f"{lab}  {v / total * 100:.0f}%", fontName=FONT, fontSize=8.5, fillColor=_c(theme.TEXT)))
+        d.add(
+            String(77 * mm, y, f"{lab}  {v / total * 100:.0f}%", fontName=FONT, fontSize=8.5, fillColor=_c(theme.TEXT))
+        )
     return d
 
 
 def _trend(p: ReportPayload) -> Drawing:
     # Daily for <= 62 days, monthly otherwise.
-    series: "OrderedDict[str, Decimal]" = OrderedDict()
+    series: OrderedDict[str, Decimal] = OrderedDict()
     if len(p.daily) <= 62:
         for d in p.daily:
             series[f"{d.date:%d-%m}"] = d.expenses

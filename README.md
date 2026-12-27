@@ -4,10 +4,11 @@
 chatting, ask questions about your money, set budgets and goals, and receive
 detailed Excel/PDF reports — all inside WhatsApp. No app, no dashboard.
 
-> **Status:** all nine milestones implemented and tested (352 Node + 24 Python
-> tests, load-tested). Live verification against a real Meta WhatsApp number is
-> pending credentials. No AI service is needed: message understanding is a
-> built-in rules engine (OpenAI is an optional plug-in). See [docs/ROADMAP.md](docs/ROADMAP.md)
+> **Status:** all nine milestones implemented and tested (387 Node + 81 Python
+> tests, load-tested) and running live against a real Meta WhatsApp number. No
+> AI service is needed: message understanding is a built-in rules engine, and
+> receipt photos / UPI screenshots are read by local OCR (OpenAI is an optional
+> plug-in). See [docs/ROADMAP.md](docs/ROADMAP.md)
 > and [docs/TESTING.md](docs/TESTING.md#6-pending-live-verification-needs-credentials).
 
 ## What it does
@@ -118,6 +119,7 @@ docker compose logs -f backend worker
 | `npm test`                                              | Unit tests (integration auto-skip without `TEST_DATABASE_URL`)                        |
 | `npm run test:integration`                              | PostgreSQL + Redis integration & E2E tests (see [Testing](docs/TESTING.md#4-running)) |
 | `npm run test:reporting`                                | Python reporting-service tests (after creating its `.venv`)                           |
+| `npm run lint:reporting`                                | Ruff lint + format check for the Python service                                       |
 | `npm run load-test -- --users 200 --messages 10`        | Load test the running stack (mock WhatsApp only)                                      |
 | `npm run fixtures:reports`                              | Regenerate the Node→Python contract fixtures                                          |
 | `npm run db:migrate:dev`                                | Create a new migration from schema changes                                            |

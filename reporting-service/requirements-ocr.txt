@@ -1,0 +1,6 @@
+# The OCR engine - installed in the Docker image only. Tests inject a fake
+# engine, so local/CI test environments do not need these.
+# PaddlePaddle 3.2.2 is the newest release with Linux aarch64 wheels (Apple
+# Silicon Docker) as well as x86_64; there are no wheels for Python >= 3.13.
+paddlepaddle==3.2.2
+paddleocr==3.8.0

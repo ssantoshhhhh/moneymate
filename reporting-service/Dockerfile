@@ -7,13 +7,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DEFAULT_
 RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core libgomp1 \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /srv
-COPY requirements.txt .
+COPY requirements.txt requirements-ocr.txt ./
 # paddlex pins the GUI build opencv-contrib-python (it needs libGL, which this
 # image does not have) and checks for it by package name. Both wheels ship the
 # same cv2/ files, so reinstalling the headless wheel last makes the headless
 # binary the one that loads (paddlex uses no contrib or GUI modules). The
 # import check fails the build if the GUI binary won.
-RUN pip install -r requirements.txt \
+RUN pip install -r requirements.txt -r requirements-ocr.txt \
   && pip install --force-reinstall --no-deps opencv-python-headless==4.10.0.84 \
   && python -c "import cv2, numpy; print('cv2', cv2.__version__, 'numpy', numpy.__version__)"
 

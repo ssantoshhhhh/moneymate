@@ -1,18 +1,17 @@
 import { AppError } from '../../shared/errors/app-error.js';
 import { PRIVACY_NOTICE_VERSION, RETENTION } from '../../shared/constants/privacy.js';
-import { addDays, formatDate, isValidYmd, localDate, type Ymd } from '../../shared/utils/dates.js';
-import { formatMoney, money, toAmountString } from '../../shared/utils/money.js';
+import { formatDate, isValidYmd, localDate, type Ymd } from '../../shared/utils/dates.js';
+import { formatMoney } from '../../shared/utils/money.js';
 import { AiError, type ConversationTurn } from '../ai/ai.provider.js';
 import type { AiInterpretation } from '../ai/ai.contract.js';
-import { guessCategory } from '../categories/category-keywords.js';
 import { CommandRouter, parseCommand } from '../commands/command.router.js';
-import type { TransactionDraft } from '../transactions/transaction.service.js';
 import type { UserRecord } from '../users/user.service.js';
 import type { MessageRow } from '../whatsapp/message.repository.js';
 import type { OutboundMessage } from '../whatsapp/whatsapp.types.js';
-import { buttons, text, type ConversationDeps, type Ctx, type Reply } from './deps.js';
+import { text, type ConversationDeps, type Ctx, type Reply } from './deps.js';
 import * as fmt from './formatters.js';
 import { IntentHandlers } from './intent-handlers.js';
+import { ReceiptHandler } from './receipt.handler.js';
 import * as replies from './replies.js';
 import type { PendingState } from './state.service.js';
 
@@ -56,10 +55,12 @@ function readMeta(message: MessageRow, key: string): string | undefined {
 export class ConversationService {
   private readonly handlers: IntentHandlers;
   private readonly commands: CommandRouter;
+  private readonly receipts: ReceiptHandler;
 
   constructor(private readonly d: ConversationDeps) {
     this.handlers = new IntentHandlers(d);
     this.commands = new CommandRouter(d, this.handlers);
+    this.receipts = new ReceiptHandler(d);
   }
 
   async handle({ user, message, isNewUser }: ConversationInput): Promise<ConversationOutput> {
@@ -90,7 +91,7 @@ export class ConversationService {
         case 'AUDIO':
           return { user, replies: await this.handleVoice(ctx) };
         case 'IMAGE':
-          return { user, replies: await this.handleReceipt(ctx) };
+          return { user, replies: await this.receipts.handle(ctx) };
         case 'DOCUMENT':
           return { user, replies: [text("I can't read documents yet. To scan a bill, send it as a photo.")] };
         case 'REACTION':
@@ -287,7 +288,7 @@ export class ConversationService {
       case 'create_tx': {
         const notes = p.reasons.filter((r) => r.startsWith('note:')).map((r) => r.slice(5));
         if (p.source === 'RECEIPT') {
-          const dup = await this.receiptAlreadyRecorded(ctx, p.originMessageId);
+          const dup = await this.receipts.alreadyRecorded(ctx, p.originMessageId);
           if (dup) return [text(dup)];
         }
         return this.handlers.commitDrafts(ctx, p.drafts, notes, p.source, p.originMessageId);
@@ -403,159 +404,5 @@ export class ConversationService {
     });
     const out = await this.handleText(ctx, transcript, 'VOICE');
     return [text(`🎙️ I heard: “${transcript.slice(0, 500)}”`), ...out];
-  }
-
-  // ------------------------------------------------------------------ receipts
-
-  private async receiptAlreadyRecorded(ctx: Ctx, imageMessageId: string): Promise<string | null> {
-    const image = await this.d.db.whatsAppMessage.findUnique({
-      where: { id: imageMessageId },
-      select: { mediaSha256: true },
-    });
-    if (!image?.mediaSha256) return null;
-    const existing = await this.d.db.transaction.findFirst({
-      where: {
-        userId: ctx.user.id,
-        source: 'RECEIPT',
-        deletedAt: null,
-        sourceMessage: { mediaSha256: image.mediaSha256 },
-      },
-      select: { transactionDate: true, amount: true, currency: true },
-    });
-    return existing
-      ? `🧾 This receipt was already recorded (${formatMoney(existing.amount.toString(), existing.currency)} on ${formatDate(existing.transactionDate.toISOString().slice(0, 10))}), so I didn't add it again.`
-      : null;
-  }
-
-  private async handleReceipt(ctx: Ctx): Promise<OutboundMessage[]> {
-    const { message, user } = ctx;
-    if (!this.d.ai.supportsReceipts) {
-      return [
-        text(
-          '🧾 I can only read text messages. Please type the bill instead, e.g. "groceries 1240 at DMart".',
-        ),
-      ];
-    }
-    if (!message.mediaId) return [text("I couldn't access that image. Please try again.")];
-    const dup = await this.receiptAlreadyRecorded(ctx, message.id);
-    if (dup) return [text(dup)];
-
-    let r;
-    try {
-      const media = await this.d.provider.downloadMedia(message.mediaId, this.d.maxMediaBytes);
-      r = await this.d.ai.extractReceipt(media.data, media.mimeType, {
-        today: ctx.today,
-        currency: user.currency,
-      });
-    } catch (err) {
-      this.d.logger.warn(
-        { err: err instanceof Error ? err.message : String(err) },
-        'receipt processing failed',
-      );
-      return [
-        text(
-          'Sorry, I couldn\'t read that image. You can type the expense instead, e.g. "Spent 450 at DMart on groceries".',
-        ),
-      ];
-    }
-    const isScreenshot = r.kind === 'upi_screenshot';
-    const txType = r.type ?? 'EXPENSE';
-    const what = isScreenshot ? 'payment' : 'receipt';
-    if (!r.is_receipt)
-      return [
-        text(
-          "That doesn't look like a bill or receipt. To record an expense, send a clear photo of the bill or just type it.",
-        ),
-      ];
-    if (!r.total_amount || money(r.total_amount).lte(0)) {
-      return [
-        text(
-          `I could read the ${what}${r.merchant ? ` ${isScreenshot ? 'with' : 'from'} ${r.merchant}` : ''} but not the ${isScreenshot ? 'amount' : 'total'}. Please type it, e.g. "${txType === 'INCOME' ? `Received 450 from ${r.merchant ?? 'Ramesh'}` : `Spent 450 at ${r.merchant ?? 'the shop'}`}".`,
-        ),
-      ];
-    }
-
-    const notes: string[] = [];
-    let date: Ymd = ctx.today;
-    if (r.date && isValidYmd(r.date) && r.date <= ctx.today && r.date >= addDays(ctx.today, -366))
-      date = r.date;
-    else
-      notes.push(
-        r.date
-          ? `The ${what} date (${r.date}) looks wrong, so I used today.`
-          : `No date found on the ${what}, so I used today.`,
-      );
-
-    const kindHint =
-      r.category ?? guessCategory(`${r.merchant ?? ''} ${r.items.map((i) => i.name).join(' ')}`, txType);
-    const cat =
-      (await this.d.categories.resolve(user.id, kindHint, txType)) ?? (await this.d.categories.other(txType));
-    const description =
-      (r.merchant
-        ? `${r.merchant}${
-            r.items.length
-              ? ` - ${r.items
-                  .slice(0, 3)
-                  .map((i) => i.name)
-                  .join(', ')}`
-              : ''
-          }`
-        : r.items
-            .slice(0, 3)
-            .map((i) => i.name)
-            .join(', ')) || (isScreenshot ? 'UPI payment' : 'Receipt');
-    const draft: TransactionDraft = {
-      type: txType,
-      amount: toAmountString(r.total_amount),
-      currency: r.currency ?? user.currency,
-      categoryId: cat.id,
-      categoryName: cat.name,
-      description: description.slice(0, 120),
-      merchant: r.merchant?.slice(0, 80) ?? null,
-      paymentMethod: r.payment_method,
-      date,
-      time: null,
-      accountId: null,
-      toAccountId: null,
-      refundOfId: null,
-    };
-    const st = await this.d.state.set(user.id, 'CREATE_TRANSACTION', {
-      type: 'create_tx',
-      source: 'RECEIPT',
-      drafts: [draft],
-      reasons: ['receipt'],
-      originMessageId: message.id,
-    });
-    const lines = [
-      isScreenshot ? '📲 *Payment screenshot read*' : '🧾 *Receipt scanned*',
-      '',
-      `${isScreenshot ? (txType === 'INCOME' ? 'From' : 'Paid to') : 'Merchant'}: ${r.merchant ?? 'not found'}`,
-      `${isScreenshot ? 'Amount' : 'Total'}: ${formatMoney(draft.amount, draft.currency)}`,
-      `Date: ${formatDate(date)}`,
-      ...(r.reference ? [`Ref: ${r.reference}`] : []),
-      ...(r.tax_amount ? [`Tax: ${formatMoney(r.tax_amount, draft.currency)}`] : []),
-      ...(r.payment_method ? [`Paid by: ${r.payment_method.replace('_', ' ').toLowerCase()}`] : []),
-      `Category: ${cat.name}`,
-      ...(r.items.length
-        ? [
-            '',
-            'Items:',
-            ...r.items
-              .slice(0, 6)
-              .map((i) => `• ${i.name}${i.amount ? ` ${formatMoney(i.amount, draft.currency)}` : ''}`),
-            ...(r.items.length > 6 ? [`…and ${r.items.length - 6} more`] : []),
-          ]
-        : []),
-      ...(notes.length ? ['', ...notes] : []),
-      ...(r.confidence < 0.7 ? ['', '⚠️ The photo was hard to read. Please check the total carefully.'] : []),
-      '',
-      txType === 'INCOME' ? 'Record this income?' : 'Record this expense?',
-    ];
-    return [
-      buttons(lines.join('\n'), [
-        { id: `cs:${st.id}:yes`, title: '✅ Record it' },
-        { id: `cs:${st.id}:no`, title: '❌ Cancel' },
-      ]),
-    ];
   }
 }

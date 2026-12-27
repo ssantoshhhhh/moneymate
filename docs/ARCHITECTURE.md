@@ -138,11 +138,16 @@ src/
       message-sender.ts       retries, 24h-window/template routing
       formatters/             reply templates (₹ formatting, lists)
     conversation/             pipeline, ConversationState, confirmations
-    commands/                 slash-command router
+    commands/                 command.router.ts (registry) + *.commands.ts (one small handler per command)
     ai/
       ai.provider.ts          interface AiProvider
-      openai.provider.ts
-      mock.provider.ts        deterministic rule-based extractor
+      rules.provider.ts       production default: deterministic rules engine
+      rule-based.interpreter.ts  entry: ordered intent detectors, then transactions
+      rules/                  intent-detectors · transactions (+ end-of-day lists) · text-features · goal-phrases
+      hybrid-rules-ocr.provider.ts  rules + local OCR (reporting service) for receipt images
+      local-ocr.client.ts     HTTP client for POST /ocr/receipt
+      openai.provider.ts      optional
+      mock.provider.ts        tests: rules + media fixtures
       schemas/                Zod schemas = structured-output contracts
       prompts/                versioned system prompts
       guards/                 amount provenance, date sanity
@@ -156,7 +161,7 @@ src/
       report-payload.builder.ts      → ReportPayload v1
       excel/ pdf/             renderer client (HTTP to reporting-service)
     voice/                    media download → transcription → pipeline
-    receipts/                 media download → vision extraction → confirm
+    conversation/receipt.handler.ts  media download → dedupe → extraction → confirm
     notifications/            preferences, daily/monthly summaries, NotificationLog
     jobs/                     BullMQ queues, processors, scheduler
   shared/
@@ -165,7 +170,9 @@ src/
   generated/prisma            (generated, git-ignored)
 
 reporting-service/            Python (Phase 5)
-  app/main.py                 FastAPI: POST /render/xlsx, /render/pdf, GET /health
+  app/main.py                 FastAPI: POST /render/xlsx, /render/pdf, /ocr/receipt, GET /health
+  app/ocr/                    local OCR: image · engine (PaddleOCR) · lines · numbers · dates
+                              · classify · upi (Branch A) · receipt (Branch B) · pipeline
   app/excel_generator.py      8-sheet workbook
   app/pdf_generator.py
   app/report_calculator.py    independent re-aggregation (verifier)
@@ -383,16 +390,17 @@ are recorded with each AI-created transaction (audit `after.meta`).
 
 ## 7.6 Implementation map
 
-| Concern                                            | File                                               |
-| -------------------------------------------------- | -------------------------------------------------- |
-| Contract (Zod + JSON Schema)                       | `src/modules/ai/ai.contract.ts`                    |
-| OpenAI (structured outputs, tools, STT, vision)    | `src/modules/ai/openai.provider.ts`                |
-| Rule-based interpreter (dev/test + degraded mode)  | `src/modules/ai/rule-based.interpreter.ts`         |
-| Guards (provenance, dates, categories, duplicates) | `src/modules/transactions/transaction-guards.ts`   |
-| Routing, buttons, voice, receipts                  | `src/modules/conversation/conversation.service.ts` |
-| Intent handlers                                    | `src/modules/conversation/intent-handlers.ts`      |
-| Slash commands                                     | `src/modules/commands/command.router.ts`           |
-| Pending confirmations / clarifications             | `src/modules/conversation/state.service.ts`        |
+| Concern                                            | File                                                                |
+| -------------------------------------------------- | ------------------------------------------------------------------- |
+| Contract (Zod + JSON Schema)                       | `src/modules/ai/ai.contract.ts`                                     |
+| OpenAI (structured outputs, tools, STT, vision)    | `src/modules/ai/openai.provider.ts`                                 |
+| Rules engine (production default + fallback)       | `src/modules/ai/rule-based.interpreter.ts`, `src/modules/ai/rules/` |
+| Guards (provenance, dates, categories, duplicates) | `src/modules/transactions/transaction-guards.ts`                    |
+| Routing, buttons, voice                            | `src/modules/conversation/conversation.service.ts`                  |
+| Receipt photos / payment screenshots               | `src/modules/conversation/receipt.handler.ts`                       |
+| Intent handlers                                    | `src/modules/conversation/intent-handlers.ts`                       |
+| Slash commands                                     | `src/modules/commands/` (`command.router.ts` + `*.commands.ts`)     |
+| Pending confirmations / clarifications             | `src/modules/conversation/state.service.ts`                         |
 
 ## 8. Excel / PDF report architecture
 

@@ -153,19 +153,19 @@ export function createContainer(
   const reportingClient =
     overrides.reportingClient ??
     new ReportingClient(env.REPORTING_SERVICE_URL, env.REPORTING_SERVICE_API_KEY, env.REPORTING_TIMEOUT_MS);
-  const reports = new ReportService(
+  const reports = new ReportService({
     db,
     finance,
     budgets,
     recurring,
     files,
-    reportingClient,
+    client: reportingClient,
     provider,
     sender,
     queues,
     logger,
-    env.REPORT_RETENTION_HOURS,
-  );
+    retentionHours: env.REPORT_RETENTION_HOURS,
+  });
   const privacy = new PrivacyService(db, files, logger);
   const settings = new SettingsService(db);
   const insights = new InsightsService(finance, ai, logger);
@@ -195,7 +195,7 @@ export function createContainer(
     provider,
     maxMediaBytes: env.MAX_MEDIA_BYTES,
   });
-  const scheduler = new SchedulerService(
+  const scheduler = new SchedulerService({
     db,
     finance,
     budgets,
@@ -206,7 +206,7 @@ export function createContainer(
     notifications,
     sender,
     logger,
-  );
+  });
   const webhook = new WebhookService(messages, queues, logger, whatsappConfig.phoneNumberId);
 
   const inboundProcessor = new InboundProcessor({

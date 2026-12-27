@@ -241,7 +241,9 @@ async function main(): Promise<void> {
     record(
       'OpenAI',
       'skip',
-      `AI_PROVIDER=${env.AI_PROVIDER} - built-in rules engine, no external AI (voice notes/receipts off)`,
+      `AI_PROVIDER=${env.AI_PROVIDER} - built-in rules engine, no external AI (${
+        env.REPORTING_SERVICE_URL ? 'receipts via local OCR' : 'receipts off'
+      }; voice notes off)`,
     );
   } else {
     const base = env.OPENAI_BASE_URL.replace(/\/+$/, '');

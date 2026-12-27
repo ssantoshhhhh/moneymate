@@ -1,4 +1,5 @@
 """Shared visual identity for Excel and PDF reports."""
+
 from __future__ import annotations
 
 PRIMARY = "0F766E"  # teal 700
@@ -18,7 +19,17 @@ OK_FILL = "DCFCE7"
 
 FONT_NAME = "Calibri"
 
-CURRENCY_SYMBOLS = {"INR": "₹", "USD": "$", "EUR": "€", "GBP": "£", "AED": "AED ", "SGD": "S$", "JPY": "¥", "AUD": "A$", "CAD": "C$"}
+CURRENCY_SYMBOLS = {
+    "INR": "₹",
+    "USD": "$",
+    "EUR": "€",
+    "GBP": "£",
+    "AED": "AED ",
+    "SGD": "S$",
+    "JPY": "¥",
+    "AUD": "A$",
+    "CAD": "C$",
+}
 
 
 def symbol(currency: str) -> str:
@@ -29,11 +40,7 @@ def excel_money_format(currency: str) -> str:
     """Indian digit grouping for INR (1,00,000.00), western grouping otherwise."""
     s = symbol(currency).replace('"', "")
     if currency == "INR":
-        return (
-            f'[>=10000000]"{s}"##\\,##\\,##\\,##0.00;'
-            f'[>=100000]"{s}"##\\,##\\,##0.00;'
-            f'"{s}"#,##0.00'
-        )
+        return f'[>=10000000]"{s}"##\\,##\\,##\\,##0.00;[>=100000]"{s}"##\\,##\\,##0.00;"{s}"#,##0.00'
     return f'"{s}"#,##0.00;-"{s}"#,##0.00'
 
 

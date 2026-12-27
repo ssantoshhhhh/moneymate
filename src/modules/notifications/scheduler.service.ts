@@ -30,24 +30,27 @@ export const MONTHLY_SUMMARY_TIME = '09:00';
 
 type Template = Extract<OutboundMessage, { kind: 'template' }>;
 
+/** Collaborators of SchedulerService (wired in container.ts). */
+export interface SchedulerServiceDeps {
+  db: DatabaseClient;
+  finance: FinanceService;
+  budgets: BudgetService;
+  recurring: RecurringService;
+  transactions: TransactionService;
+  reports: ReportService;
+  privacy: PrivacyService;
+  notifications: NotificationLogService;
+  sender: MessageSender;
+  logger: Logger;
+}
+
 /**
  * Time-driven work. Runs once a minute (BullMQ job scheduler => exactly one
  * run per tick cluster-wide). Every notification is claimed in
  * notification_logs first, so repeated or overlapping runs never send twice.
  */
 export class SchedulerService {
-  constructor(
-    private readonly db: DatabaseClient,
-    private readonly finance: FinanceService,
-    private readonly budgets: BudgetService,
-    private readonly recurring: RecurringService,
-    private readonly transactions: TransactionService,
-    private readonly reports: ReportService,
-    private readonly privacy: PrivacyService,
-    private readonly notifications: NotificationLogService,
-    private readonly sender: MessageSender,
-    private readonly logger: Logger,
-  ) {}
+  constructor(private readonly deps: SchedulerServiceDeps) {}
 
   async tick(now = new Date()): Promise<Record<string, number>> {
     const results: Record<string, number> = {};
@@ -55,7 +58,7 @@ export class SchedulerService {
       try {
         results[name] = await fn();
       } catch (err) {
-        this.logger.error({ err, task: name }, 'scheduler task failed');
+        this.deps.logger.error({ err, task: name }, 'scheduler task failed');
         results[name] = -1;
       }
     };
@@ -69,9 +72,9 @@ export class SchedulerService {
   async maintenance(now = new Date()): Promise<Record<string, number>> {
     return {
       budgetSweep: await this.budgetSweep(now),
-      reportFilesExpired: await this.reports.expireFiles(now),
-      messageTextPurged: await this.privacy.purgeOldMessageText(now),
-      accountsDeleted: await this.privacy.purgeDueDeletions(now),
+      reportFilesExpired: await this.deps.reports.expireFiles(now),
+      messageTextPurged: await this.deps.privacy.purgeOldMessageText(now),
+      accountsDeleted: await this.deps.privacy.purgeDueDeletions(now),
     };
   }
 
@@ -84,13 +87,13 @@ export class SchedulerService {
     fallback: Template,
   ): Promise<void> {
     try {
-      const outcome = await this.sender.send(user, message, { templateFallback: fallback });
-      await this.notifications.complete(logId, {
+      const outcome = await this.deps.sender.send(user, message, { templateFallback: fallback });
+      await this.deps.notifications.complete(logId, {
         status: outcome.status === 'blocked_outside_window' ? 'SKIPPED' : 'SENT',
         outboundMessageId: outcome.messageId,
       });
     } catch (err) {
-      await this.notifications.complete(logId, {
+      await this.deps.notifications.complete(logId, {
         status: 'FAILED',
         error: err instanceof Error ? err.message : String(err),
       });
@@ -99,7 +102,7 @@ export class SchedulerService {
   }
 
   private active(where: object = {}) {
-    return this.db.user.findMany({
+    return this.deps.db.user.findMany({
       where: { status: 'ACTIVE', consentAcceptedAt: { not: null }, ...where },
       include: { notificationPreference: true },
     });
@@ -109,7 +112,7 @@ export class SchedulerService {
 
   async processRecurring(now: Date): Promise<number> {
     const latestToday = localDate('Pacific/Kiritimati', now); // UTC+14: the furthest "today" anywhere
-    const due = await this.recurring.dueCandidates(latestToday);
+    const due = await this.deps.recurring.dueCandidates(latestToday);
     let handled = 0;
     for (const r of due) {
       const today = localDate(r.timezone, now);
@@ -119,8 +122,8 @@ export class SchedulerService {
       const occurrences = occurrencesBetween(spec, from, today);
       const last = occurrences[occurrences.length - 1] ?? from;
       // Claim the advance first (compare-and-set) so concurrent runs can't both act.
-      if (!(await this.recurring.advance(r.id, from, nextOccurrence(spec, last), last))) continue;
-      const user = await this.db.user.findUnique({
+      if (!(await this.deps.recurring.advance(r.id, from, nextOccurrence(spec, last), last))) continue;
+      const user = await this.deps.db.user.findUnique({
         where: { id: r.userId },
         include: { notificationPreference: true },
       });
@@ -140,7 +143,7 @@ export class SchedulerService {
   ): Promise<void> {
     const amount = formatMoney(r.amount.toString(), r.currency);
     if (r.mode === 'AUTO') {
-      const views = await this.transactions.createMany(
+      const views = await this.deps.transactions.createMany(
         {
           userId: user.id,
           timezone: user.timezone,
@@ -168,7 +171,7 @@ export class SchedulerService {
           },
         ],
       );
-      const logId = await this.notifications.claim(
+      const logId = await this.deps.notifications.claim(
         user.id,
         'RECURRING_REMINDER',
         `recurring-auto:${r.id}:${date}`,
@@ -187,10 +190,14 @@ export class SchedulerService {
       return;
     }
     // REMIND: ask; only "Yes" creates the transaction (idempotent on recurring_id + date).
-    const logId = await this.notifications.claim(user.id, 'RECURRING_REMINDER', `recurring:${r.id}:${date}`);
+    const logId = await this.deps.notifications.claim(
+      user.id,
+      'RECURRING_REMINDER',
+      `recurring:${r.id}:${date}`,
+    );
     if (!logId) return;
     if (user.notificationPreference?.recurringRemindersEnabled === false) {
-      await this.notifications.complete(logId, { status: 'SKIPPED' });
+      await this.deps.notifications.complete(logId, { status: 'SKIPPED' });
       return;
     }
     const verb = r.type === 'INCOME' ? 'receive' : 'pay';
@@ -215,14 +222,14 @@ export class SchedulerService {
 
   async upcomingReminders(now: Date): Promise<number> {
     const latestToday = localDate('Pacific/Kiritimati', now);
-    const candidates = await this.recurring.upcomingCandidates(latestToday, 7);
+    const candidates = await this.deps.recurring.upcomingCandidates(latestToday, 7);
     let sent = 0;
     for (const r of candidates) {
       if (!r.nextRunDate) continue;
       const today = localDate(r.timezone, now);
       const next = fromDbDate(r.nextRunDate);
       if (addDays(next, -r.remindDaysBefore) !== today) continue;
-      const user = await this.db.user.findUnique({
+      const user = await this.deps.db.user.findUnique({
         where: { id: r.userId },
         include: { notificationPreference: true },
       });
@@ -232,7 +239,11 @@ export class SchedulerService {
         user.notificationPreference?.recurringRemindersEnabled === false
       )
         continue;
-      const logId = await this.notifications.claim(user.id, 'RECURRING_REMINDER', `upcoming:${r.id}:${next}`);
+      const logId = await this.deps.notifications.claim(
+        user.id,
+        'RECURRING_REMINDER',
+        `upcoming:${r.id}:${next}`,
+      );
       if (!logId) continue;
       const amount = formatMoney(r.amount.toString(), r.currency);
       await this.send(
@@ -255,9 +266,13 @@ export class SchedulerService {
       const pref = user.notificationPreference!;
       if (localTime(user.timezone, now) < pref.dailySummaryTime) continue;
       const today = localDate(user.timezone, now);
-      const logId = await this.notifications.claim(user.id, 'DAILY_SUMMARY', `daily:${user.id}:${today}`);
+      const logId = await this.deps.notifications.claim(
+        user.id,
+        'DAILY_SUMMARY',
+        `daily:${user.id}:${today}`,
+      );
       if (!logId) continue;
-      const { summary: s } = await this.finance.summary(user.id, user.currency, today, today, today);
+      const { summary: s } = await this.deps.finance.summary(user.id, user.currency, today, today, today);
       const c = user.currency;
       const body =
         s.transactionCount === 0
@@ -299,20 +314,20 @@ export class SchedulerService {
       if (!today.endsWith('-01') || localTime(user.timezone, now) < MONTHLY_SUMMARY_TIME) continue;
       const start = addMonths(startOfMonth(today), -1);
       const end = endOfMonth(start);
-      const logId = await this.notifications.claim(
+      const logId = await this.deps.notifications.claim(
         user.id,
         'MONTHLY_SUMMARY',
         `monthly:${user.id}:${start.slice(0, 7)}`,
       );
       if (!logId) continue;
       const c = user.currency;
-      const cmp = await this.finance.comparePrevious(user.id, c, start, end, today);
+      const cmp = await this.deps.finance.comparePrevious(user.id, c, start, end, today);
       const s = cmp.current;
       if (s.transactionCount === 0) {
-        await this.notifications.complete(logId, { status: 'SKIPPED' });
+        await this.deps.notifications.complete(logId, { status: 'SKIPPED' });
         continue;
       }
-      const budgets = await this.budgets.status(user.id, c, start);
+      const budgets = await this.deps.budgets.status(user.id, c, start);
       const body = [
         `🗓️ *${monthLabel(start)} summary*`,
         '',
@@ -368,9 +383,9 @@ export class SchedulerService {
     let sent = 0;
     for (const user of users) {
       const today = localDate(user.timezone, now);
-      for (const alert of await this.budgets.newAlerts(user.id, user.currency, today)) {
+      for (const alert of await this.deps.budgets.newAlerts(user.id, user.currency, today)) {
         const [first, ...rest] = alert.logIds;
-        for (const id of rest) await this.notifications.complete(id, { status: 'SENT' });
+        for (const id of rest) await this.deps.notifications.complete(id, { status: 'SENT' });
         if (first)
           await this.send(
             user,

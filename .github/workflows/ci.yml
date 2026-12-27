@@ -55,6 +55,8 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/pip install -r requirements-dev.txt
+          .venv/bin/ruff check .
+          .venv/bin/ruff format --check .
           .venv/bin/python -m pytest -q
           REPORTING_SERVICE_API_KEY=$TEST_REPORTING_KEY nohup .venv/bin/uvicorn app.main:app --port 8000 > /tmp/reporting.log 2>&1 &
           for i in $(seq 1 30); do curl -sf localhost:8000/health && break; sleep 1; done

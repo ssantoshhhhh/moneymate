@@ -251,7 +251,7 @@ describe.skipIf(!hasDbAndRedis)('conversation engine (PostgreSQL)', () => {
 
     it('slash commands', async () => {
       expect((await h.say(u, '/today'))[0]).toContain('Income: ₹35,000');
-      expect((await h.say(u, '/week'))[0]).toContain('summary');
+      expect((await h.say(u, '/week'))[0]).toContain('Summary for this week');
       expect((await h.say(u, '/income'))[0]).toContain('₹35,000');
       expect((await h.say(u, '/expenses'))[0]).toContain('₹16,400');
       expect((await h.say(u, '/categories'))[0]).toContain('Rent: ₹15,000');
@@ -412,7 +412,9 @@ describe.skipIf(!hasDbAndRedis)('conversation engine (PostgreSQL)', () => {
       await h.tap(u, h.buttonIds()[0]!);
       const t = await h.c.db.transaction.findFirstOrThrow({ where: { userId: u.id } });
       expect(t).toMatchObject({ source: 'RECEIPT', merchant: 'DMart', paymentMethod: 'UPI' });
-      expect((await h.sendMedia(u, 'IMAGE', receipt, 'image/jpeg'))[0]).toContain('already recorded');
+      expect((await h.sendMedia(u, 'IMAGE', receipt, 'image/jpeg'))[0]).toMatch(
+        /^🧾 I already recorded this image \(₹1,240\.50 on \d{2}-\d{2}-\d{4}\)/,
+      );
     });
 
     it('asks to type the total when it is unreadable', async () => {

@@ -637,6 +637,26 @@
       }
     },
     {
+      "text": "budget for shopping 3000",
+      "intent": "SET_BUDGET",
+      "budget": {
+        "category": "Shopping",
+        "amount": "3000"
+      }
+    },
+    {
+      "text": "food budget for december 6000",
+      "intent": "SET_BUDGET",
+      "budget": {
+        "category": "Food",
+        "amount": "6000"
+      }
+    },
+    {
+      "text": "what is my budget for food",
+      "intent": "GET_BUDGET"
+    },
+    {
       "text": "How is my budget looking?",
       "intent": "GET_BUDGET"
     },

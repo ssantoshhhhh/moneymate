@@ -92,12 +92,18 @@ export function confirmTransactions(
   return lines.join('\n');
 }
 
+/** "This week (…)" -> "this week (…)" so a period label reads naturally mid-sentence. */
+export function inSentence(label: string): string {
+  return label.replace(/^(This|Last|Today|Yesterday)\b/, (w) => w.toLowerCase());
+}
+
 export function summary(
   s: Summary,
-  label: string,
+  periodLabel: string,
   opts: { type?: 'INCOME' | 'EXPENSE' | 'ALL' | null; category?: string | null } = {},
 ): string {
   const c = s.currency;
+  const label = inSentence(periodLabel);
   if (s.transactionCount === 0)
     return `No transactions recorded for ${label.toLowerCase().startsWith('today') ? 'today' : label}.`;
   if (opts.category) {
@@ -123,7 +129,7 @@ export function summary(
     return lines.join('\n');
   }
   const lines = [
-    `📅 *Your ${label} summary*`,
+    `📅 *Summary for ${label}*`,
     '',
     `Income: ${formatMoney(s.income, c)}`,
     `Expenses: ${formatMoney(s.netExpenses, c)}`,

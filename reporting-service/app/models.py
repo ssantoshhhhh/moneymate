@@ -3,11 +3,12 @@
 Money is parsed into Decimal from strings; floats are rejected so that no
 binary-floating-point value can enter the report.
 """
+
 from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
@@ -26,7 +27,7 @@ def _money(v: object) -> Decimal:
 
 
 Money = Annotated[Decimal, BeforeValidator(_money)]
-Ratio = Optional[Annotated[Decimal, BeforeValidator(_money)]]
+Ratio = Annotated[Decimal, BeforeValidator(_money)] | None
 
 
 class Strict(BaseModel):
@@ -43,16 +44,16 @@ class Meta(Strict):
     timezone: str
     currency: str = Field(pattern=r"^[A-Z]{3}$")
     generatedAt: str
-    userDisplayName: Optional[str]
-    scopeCategory: Optional[str]
+    userDisplayName: str | None
+    scopeCategory: str | None
 
 
 class HighestExpense(Strict):
     id: str
     date: date
     amount: Money
-    description: Optional[str]
-    category: Optional[str]
+    description: str | None
+    category: str | None
 
 
 class Summary(Strict):
@@ -63,32 +64,32 @@ class Summary(Strict):
     totalTransfersOut: Money
     totalTransfersIn: Money
     netCashFlow: Money
-    openingBalance: Optional[Money]
-    closingBalance: Optional[Money]
+    openingBalance: Money | None
+    closingBalance: Money | None
     balanceNote: str
     savingsAmount: Money
     savingsRate: Ratio
     transactionCount: int = Field(ge=0)
     days: int = Field(ge=1)
     averageDailyExpense: Money
-    highestExpense: Optional[HighestExpense]
-    highestExpenseCategory: Optional[str]
+    highestExpense: HighestExpense | None
+    highestExpenseCategory: str | None
 
 
 class Txn(Strict):
     id: str
     date: date
-    time: Optional[str]
-    description: Optional[str]
-    merchant: Optional[str]
+    time: str | None
+    description: str | None
+    merchant: str | None
     type: Literal["INCOME", "EXPENSE", "REFUND", "TRANSFER"]
-    category: Optional[str]
+    category: str | None
     amount: Money
     currency: str
-    paymentMethod: Optional[str]
+    paymentMethod: str | None
     source: str
-    account: Optional[str]
-    transferDirection: Optional[Literal["OUT", "IN"]]
+    account: str | None
+    transferDirection: Literal["OUT", "IN"] | None
     createdAt: str
 
 
@@ -141,11 +142,11 @@ class Budgets(Strict):
 
 class RecurringRow(Strict):
     description: str
-    category: Optional[str]
+    category: str | None
     type: str
     amount: Money
     frequency: str
-    nextPaymentDate: Optional[date]
+    nextPaymentDate: date | None
     status: str
     mode: str
 
@@ -159,7 +160,7 @@ class ForeignRow(Strict):
     date: date
     amount: Money
     currency: str
-    description: Optional[str]
+    description: str | None
 
 
 class ReportPayload(Strict):
@@ -179,6 +180,7 @@ class ReportPayload(Strict):
 
 # --------------------------------------------------------------------------- OCR
 
+
 class OcrReceiptResponse(BaseModel):
     """Result of POST /ocr/receipt (mirrored by src/modules/ai/local-ocr.client.ts).
 
@@ -190,16 +192,16 @@ class OcrReceiptResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     detected_kind: Literal["upi_screenshot", "receipt", "unknown"]
-    amount: Optional[str] = Field(default=None, pattern=r"^\d{1,13}(\.\d{1,4})?$")
-    currency: Optional[str] = Field(default=None, pattern=r"^[A-Z]{3}$")
-    type: Optional[Literal["EXPENSE", "INCOME"]] = None
-    merchant: Optional[str] = Field(default=None, max_length=120)
-    date: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
-    date_text: Optional[str] = Field(default=None, max_length=80)
-    reference: Optional[str] = Field(default=None, max_length=64)
-    utr: Optional[str] = Field(default=None, pattern=r"^\d{12}$")
-    tax_amount: Optional[str] = Field(default=None, pattern=r"^\d{1,13}(\.\d{1,4})?$")
-    payment_method: Optional[Literal["UPI", "CASH", "DEBIT_CARD", "CREDIT_CARD"]] = None
+    amount: str | None = Field(default=None, pattern=r"^\d{1,13}(\.\d{1,4})?$")
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    type: Literal["EXPENSE", "INCOME"] | None = None
+    merchant: str | None = Field(default=None, max_length=120)
+    date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_text: str | None = Field(default=None, max_length=80)
+    reference: str | None = Field(default=None, max_length=64)
+    utr: str | None = Field(default=None, pattern=r"^\d{12}$")
+    tax_amount: str | None = Field(default=None, pattern=r"^\d{1,13}(\.\d{1,4})?$")
+    payment_method: Literal["UPI", "CASH", "DEBIT_CARD", "CREDIT_CARD"] | None = None
     confidence: float = Field(ge=0, le=1)
     notes: list[str] = Field(default_factory=list, max_length=10)
     raw_text: str = Field(default="", max_length=5000)

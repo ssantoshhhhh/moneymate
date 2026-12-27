@@ -3,6 +3,7 @@
 No real photos and no PaddleOCR needed: the parsers take (bbox, text, score)
 tuples, and the endpoint tests inject a fake engine.
 """
+
 from __future__ import annotations
 
 import builtins
@@ -16,24 +17,16 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from app import receipt_ocr as ocr
 from app.main import MAX_IMAGE_BYTES, app
-from app.receipt_ocr import (
-    ImageError,
-    OcrUnavailable,
-    classify,
-    decode_image,
-    estimate_skew,
-    find_amounts,
-    find_date,
-    parse_number,
-    parse_receipt,
-    parse_upi,
-    read_receipt,
-    receipt_total,
-    rotate,
-    to_lines,
-)
+from app.ocr import ImageError, OcrUnavailable, read_receipt
+from app.ocr import engine as engines
+from app.ocr.classify import classify
+from app.ocr.dates import find_date
+from app.ocr.image import MAX_OCR_SIDE, decode_image, estimate_skew, preprocess_receipt, rotate
+from app.ocr.lines import to_lines
+from app.ocr.numbers import find_amounts, parse_number
+from app.ocr.receipt import parse_receipt, receipt_total
+from app.ocr.upi import parse_upi
 
 KEY = "test-key-test-key-test-key-1234"
 TODAY = date(2026, 12, 27)
@@ -70,7 +63,7 @@ class FakeEngine:
 @pytest.fixture(autouse=True)
 def _reset_engine():
     yield
-    ocr.set_engine(None)
+    engines.set_engine(None)
 
 
 PHONEPE_PAID = [
@@ -95,26 +88,47 @@ DMART_RECEIPT = [
     t("Avenue Supermarts Ltd", 110, 95, h=22),
     t("GSTIN: 27AAACA1234A1Z5", 100, 122, h=22),
     t("Bill No: 4521   Date: 26/12/2026", 40, 160, h=22),
-    t("Item", 40, 210, h=22), t("Qty", 260, 210, h=22), t("Amount", 420, 210, h=22),
-    t("Milk 1L", 40, 245, h=22), t("1", 270, 245, h=22), t("62.00", 430, 245, h=22),
-    t("Bread", 40, 275, h=22), t("1", 270, 275, h=22), t("45.00", 430, 275, h=22),
-    t("Sub Total", 40, 330, h=22), t("107.00", 430, 330, h=22),
-    t("CGST @2.5%", 40, 360, h=22), t("2.68", 440, 360, h=22),
-    t("SGST @2.5%", 40, 390, h=22), t("2.68", 440, 390, h=22),
+    t("Item", 40, 210, h=22),
+    t("Qty", 260, 210, h=22),
+    t("Amount", 420, 210, h=22),
+    t("Milk 1L", 40, 245, h=22),
+    t("1", 270, 245, h=22),
+    t("62.00", 430, 245, h=22),
+    t("Bread", 40, 275, h=22),
+    t("1", 270, 275, h=22),
+    t("45.00", 430, 275, h=22),
+    t("Sub Total", 40, 330, h=22),
+    t("107.00", 430, 330, h=22),
+    t("CGST @2.5%", 40, 360, h=22),
+    t("2.68", 440, 360, h=22),
+    t("SGST @2.5%", 40, 390, h=22),
+    t("2.68", 440, 390, h=22),
     t("Total Qty: 2", 40, 420, h=22),
-    t("GRAND TOTAL", 40, 462, h=26), t("2", 270, 463, h=26), t("112.36", 425, 466, h=26),
-    t("Cash", 40, 510, h=22), t("120.00", 430, 510, h=22),
-    t("Change", 40, 540, h=22), t("7.64", 440, 540, h=22),
+    t("GRAND TOTAL", 40, 462, h=26),
+    t("2", 270, 463, h=26),
+    t("112.36", 425, 466, h=26),
+    t("Cash", 40, 510, h=22),
+    t("120.00", 430, 510, h=22),
+    t("Change", 40, 540, h=22),
+    t("7.64", 440, 540, h=22),
     t("Thank you! Visit again", 80, 600, h=22),
 ]
 
 
 # --------------------------------------------------------------------------- numbers & dates
 
-@pytest.mark.parametrize("raw,expected", [
-    ("1,250", "1250"), ("1,25,000.50", "125000.50"), ("450,00", "450.00"), ("450 . 00", "450.00"),
-    ("1250", "1250"), ("12,50", "12.50"),
-])
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("1,250", "1250"),
+        ("1,25,000.50", "125000.50"),
+        ("450,00", "450.00"),
+        ("450 . 00", "450.00"),
+        ("1250", "1250"),
+        ("12,50", "12.50"),
+    ],
+)
 def test_parse_number(raw, expected):
     assert parse_number(raw) == Decimal(expected)
 
@@ -131,17 +145,20 @@ def test_find_amounts_handles_currency_and_ocr_confusions():
     assert find_amounts("INV2026") == []  # digits glued to letters are not amounts
 
 
-@pytest.mark.parametrize("text,expected", [
-    ("12:30 pm on 26 Dec 2026", date(2026, 12, 26)),
-    ("Date: 26/12/2026", date(2026, 12, 26)),
-    ("26-Dec-26 18:04", date(2026, 12, 26)),
-    ("Dec 5, 2026", date(2026, 12, 5)),
-    ("2026-11-30", date(2026, 11, 30)),
-    ("05.11.2026", date(2026, 11, 5)),
-    ("12/25/2026", date(2026, 12, 25)),  # impossible as DD/MM -> US order
-    ("28 Dec", date(2025, 12, 28)),  # no year and in the future -> last year
-    ("3rd January 2026", date(2026, 1, 3)),
-])
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("12:30 pm on 26 Dec 2026", date(2026, 12, 26)),
+        ("Date: 26/12/2026", date(2026, 12, 26)),
+        ("26-Dec-26 18:04", date(2026, 12, 26)),
+        ("Dec 5, 2026", date(2026, 12, 5)),
+        ("2026-11-30", date(2026, 11, 30)),
+        ("05.11.2026", date(2026, 11, 5)),
+        ("12/25/2026", date(2026, 12, 25)),  # impossible as DD/MM -> US order
+        ("28 Dec", date(2025, 12, 28)),  # no year and in the future -> last year
+        ("3rd January 2026", date(2026, 1, 3)),
+    ],
+)
 def test_find_date(text, expected):
     found, text_seen = find_date([text], TODAY)
     assert found == expected and text_seen
@@ -152,6 +169,7 @@ def test_find_date_ignores_invalid_dates():
 
 
 # --------------------------------------------------------------------------- Branch A: UPI
+
 
 def test_classifies_payment_screenshot_and_receipt():
     assert classify(lines(*PHONEPE_PAID)) == "upi_screenshot"
@@ -195,7 +213,9 @@ def test_live_ocr_rupee_readings():
         assert parse_upi(lines(*raw), TODAY).amount == Decimal(expected)
 
 
-@pytest.mark.parametrize("big,expected", [("Z750", "750"), ("₹ 2,000.50", "2000.50"), ("Rs. 99", "99"), ("2 300", "300")])
+@pytest.mark.parametrize(
+    "big,expected", [("Z750", "750"), ("₹ 2,000.50", "2000.50"), ("Rs. 99", "99"), ("2 300", "300")]
+)
 def test_rupee_symbol_variants(big, expected):
     raw = [x for x in PHONEPE_PAID if x[1] != "₹1,250"] + [t(big, 60, 360, 260, h=64)]
     assert parse_upi(lines(*raw), TODAY).amount == Decimal(expected)
@@ -261,6 +281,7 @@ def test_upi_without_amount_reports_none():
 
 # --------------------------------------------------------------------------- Branch B: receipts
 
+
 def test_receipt_total_uses_rightmost_box_on_the_grand_total_row():
     p = parse_receipt(lines(*DMART_RECEIPT), TODAY)
     assert p.kind == "receipt"
@@ -276,8 +297,10 @@ def test_receipt_total_uses_rightmost_box_on_the_grand_total_row():
 def test_row_matching_tolerates_slight_skew_and_ignores_the_next_row():
     found = lines(
         t("Cafe Coffee Day", 60, 20, h=40),
-        t("TOTAL", 40, 500, h=30), t("450.00", 420, 509, h=30),  # 9px lower: same row
-        t("Paid", 40, 545, h=30), t("500.00", 470, 548, h=30),  # next row, further right
+        t("TOTAL", 40, 500, h=30),
+        t("450.00", 420, 509, h=30),  # 9px lower: same row
+        t("Paid", 40, 545, h=30),
+        t("500.00", 470, 548, h=30),  # next row, further right
     )
     assert receipt_total(found)[0] == Decimal("450.00")
 
@@ -289,9 +312,12 @@ def test_label_misread_and_inline_total():
 
 def test_strongest_label_wins():
     found = lines(
-        t("Total", 40, 300), t("400.00", 400, 300),
-        t("Net Amount", 40, 340), t("420.00", 400, 340),
-        t("Total Savings", 40, 380), t("50.00", 400, 380),
+        t("Total", 40, 300),
+        t("400.00", 400, 300),
+        t("Net Amount", 40, 340),
+        t("420.00", 400, 340),
+        t("Total Savings", 40, 380),
+        t("50.00", 400, 380),
     )
     assert receipt_total(found)[0] == Decimal("420.00")
 
@@ -312,16 +338,18 @@ def test_merchant_skips_headers_and_addresses():
         t("Welcome to Hotel Saravana", 60, 45, h=40),
         t("12 MG Road, Chennai 600001", 60, 95, h=20),
         t("Ph: 044-24345678", 60, 120, h=20),
-        t("Grand Total", 40, 400), t("540.00", 400, 400),
+        t("Grand Total", 40, 400),
+        t("540.00", 400, 400),
     )
     assert parse_receipt(found, TODAY).merchant == "Hotel Saravana"
 
 
 # --------------------------------------------------------------------------- pipeline & images
 
+
 def test_to_lines_accepts_rect_boxes_and_drops_low_scores():
     found = to_lines([([10, 50, 100, 80], "B", 0.9), ([10, 10, 100, 40], "A", 0.9), ([0, 0, 5, 5], "noise", 0.1)])
-    assert [l.text for l in found] == ["A", "B"]
+    assert [ln.text for ln in found] == ["A", "B"]
 
 
 def test_decode_rejects_non_images():
@@ -332,7 +360,7 @@ def test_decode_rejects_non_images():
 
 def test_decode_downscales_huge_images():
     ok, buf = cv2.imencode(".jpg", np.full((3000, 5000, 3), 200, np.uint8))
-    assert decode_image(buf.tobytes()).shape[1] == ocr.MAX_OCR_SIDE
+    assert decode_image(buf.tobytes()).shape[1] == MAX_OCR_SIDE
 
 
 def test_upi_screenshot_is_read_once_receipt_twice():
@@ -379,11 +407,12 @@ def test_deskew_estimates_and_corrects_rotation(angle):
 
 
 def test_preprocess_returns_a_three_channel_image():
-    out = ocr.preprocess_receipt(cv2.cvtColor(_text_image(), cv2.COLOR_GRAY2BGR))
+    out = preprocess_receipt(cv2.cvtColor(_text_image(), cv2.COLOR_GRAY2BGR))
     assert out.ndim == 3 and out.shape[2] == 3
 
 
 # --------------------------------------------------------------------------- HTTP endpoint
+
 
 def post(body: bytes, ctype: str = "image/png", key: str | None = KEY, today: str | None = "2026-12-27"):
     headers = {"content-type": ctype}
@@ -402,7 +431,7 @@ def test_endpoint_rejects_oversized_payload():
 
 
 def test_endpoint_rejects_invalid_images(caplog):
-    ocr.set_engine(FakeEngine(PHONEPE_PAID))
+    engines.set_engine(FakeEngine(PHONEPE_PAID))
     assert post(b"definitely not an image").status_code == 422
     assert post(png(), ctype="application/pdf").status_code == 422
     assert post(b"").status_code == 422
@@ -410,7 +439,7 @@ def test_endpoint_rejects_invalid_images(caplog):
 
 
 def test_endpoint_reads_screenshot_without_logging_its_content(caplog):
-    ocr.set_engine(FakeEngine(PHONEPE_PAID))
+    engines.set_engine(FakeEngine(PHONEPE_PAID))
     with caplog.at_level(logging.INFO, logger="reporting"):
         r = post(png())
     assert r.status_code == 200
@@ -428,10 +457,10 @@ def test_endpoint_reports_missing_engine(monkeypatch):
     def unavailable():
         raise OcrUnavailable("paddleocr is not installed")
 
-    monkeypatch.setattr(ocr, "get_engine", unavailable)
+    monkeypatch.setattr(engines, "get_engine", unavailable)
     assert post(png()).status_code == 503
 
 
 def test_endpoint_rejects_bad_today_param():
-    ocr.set_engine(FakeEngine(PHONEPE_PAID))
+    engines.set_engine(FakeEngine(PHONEPE_PAID))
     assert post(png(), today="27-12-2026").status_code == 422

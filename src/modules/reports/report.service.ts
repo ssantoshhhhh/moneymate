@@ -53,33 +53,36 @@ export interface ReportRequest {
 
 const REUSABLE = ['GENERATED', 'UPLOADED', 'SENT', 'DELIVERED'] as const;
 
+/** Collaborators of ReportService (wired in container.ts). */
+export interface ReportServiceDeps {
+  db: DatabaseClient;
+  finance: FinanceService;
+  budgets: BudgetService;
+  recurring: RecurringService;
+  files: ReportFileStore;
+  client: ReportingClient;
+  provider: WhatsAppProvider;
+  sender: MessageSender;
+  queues: Pick<Queues, 'reports'>;
+  logger: Logger;
+  retentionHours: number;
+}
+
 /**
  * Report lifecycle: request -> (reuse | build+verify+render) -> store ->
  * upload -> send -> delivery tracking. A report is only described as
  * delivered after WhatsApp accepted the document message.
  */
 export class ReportService {
-  constructor(
-    private readonly db: DatabaseClient,
-    private readonly finance: FinanceService,
-    private readonly budgets: BudgetService,
-    private readonly recurring: RecurringService,
-    private readonly files: ReportFileStore,
-    private readonly client: ReportingClient,
-    private readonly provider: WhatsAppProvider,
-    private readonly sender: MessageSender,
-    private readonly queues: Pick<Queues, 'reports'>,
-    private readonly logger: Logger,
-    private readonly retentionHours: number,
-  ) {}
+  constructor(private readonly deps: ReportServiceDeps) {}
 
   get available(): boolean {
-    return this.client.configured;
+    return this.deps.client.configured;
   }
 
   async request(user: UserRecord, req: ReportRequest): Promise<GeneratedReport> {
     const title = reportTitle(req.type, req.scope, req.start, req.end, req.categoryName);
-    const report = await this.db.generatedReport.create({
+    const report = await this.deps.db.generatedReport.create({
       data: {
         userId: user.id,
         type: req.type,
@@ -95,7 +98,7 @@ export class ReportService {
         status: 'PENDING',
       },
     });
-    await this.queues.reports.add(
+    await this.deps.queues.reports.add(
       'generate',
       { reportId: report.id },
       { ...JOB_OPTIONS.reports, jobId: jobIds.report(report.id) },
@@ -104,7 +107,7 @@ export class ReportService {
   }
 
   history(userId: string, limit = 5): Promise<GeneratedReport[]> {
-    return this.db.generatedReport.findMany({
+    return this.deps.db.generatedReport.findMany({
       where: { userId, status: { not: 'PENDING' } },
       orderBy: { createdAt: 'desc' },
       take: limit,
@@ -113,7 +116,7 @@ export class ReportService {
 
   /** Re-request a previous report (regenerated automatically if the data changed). */
   async resend(user: UserRecord, reportId: string): Promise<GeneratedReport | null> {
-    const prev = await this.db.generatedReport.findFirst({ where: { id: reportId, userId: user.id } });
+    const prev = await this.deps.db.generatedReport.findFirst({ where: { id: reportId, userId: user.id } });
     if (!prev) return null;
     const filters = (prev.filters ?? {}) as { categoryId?: string; categoryName?: string };
     return this.request(user, {
@@ -129,7 +132,7 @@ export class ReportService {
 
   /** Job processor entry point. */
   async generateAndDeliver(reportId: string): Promise<'sent' | 'skipped'> {
-    const report = await this.db.generatedReport.findUnique({
+    const report = await this.deps.db.generatedReport.findUnique({
       where: { id: reportId },
       include: { user: true },
     });
@@ -139,8 +142,8 @@ export class ReportService {
     const end = fromDbDate(report.endDate);
     const filters = (report.filters ?? {}) as { categoryId?: string; categoryName?: string };
 
-    await this.db.generatedReport.update({ where: { id: reportId }, data: { status: 'GENERATING' } });
-    const dataVersion = await this.finance.dataVersion(user.id, start, end);
+    await this.deps.db.generatedReport.update({ where: { id: reportId }, data: { status: 'GENERATING' } });
+    const dataVersion = await this.deps.finance.dataVersion(user.id, start, end);
 
     // ---- Reuse an identical, still-valid file.
     let file: Buffer | null = null;
@@ -148,7 +151,7 @@ export class ReportService {
     let summaryJson: Record<string, unknown> | null = null;
     let generatorVersion: string | null = null;
     let sha: string | null = null;
-    const reusable = await this.db.generatedReport.findFirst({
+    const reusable = await this.deps.db.generatedReport.findFirst({
       where: {
         userId: user.id,
         id: { not: reportId },
@@ -167,24 +170,24 @@ export class ReportService {
     if (
       reusable?.storageKey &&
       JSON.stringify(reusable.filters ?? {}) === JSON.stringify(report.filters ?? {}) &&
-      (await this.files.exists(reusable.storageKey))
+      (await this.deps.files.exists(reusable.storageKey))
     ) {
-      file = await this.files.get(reusable.storageKey);
+      file = await this.deps.files.get(reusable.storageKey);
       storageKey = reusable.storageKey;
       summaryJson = reusable.summary as Record<string, unknown>;
       generatorVersion = reusable.generatorVersion;
       sha = reusable.fileSha256;
-      this.logger.info({ reportId, reusedFrom: reusable.id }, 'report reused (data unchanged)');
+      this.deps.logger.info({ reportId, reusedFrom: reusable.id }, 'report reused (data unchanged)');
     }
 
     if (!file) {
       const today = localDate(user.timezone);
       const payload = await this.buildPayload(user, report, start, end, today, filters);
-      const rendered = await this.client.render(payload, report.format);
+      const rendered = await this.deps.client.render(payload, report.format);
       file = rendered.data;
       sha = rendered.sha256;
       generatorVersion = rendered.generatorVersion;
-      storageKey = await this.files.put(user.id, report.format === 'PDF' ? 'pdf' : 'xlsx', file);
+      storageKey = await this.deps.files.put(user.id, report.format === 'PDF' ? 'pdf' : 'xlsx', file);
       summaryJson = {
         totalIncome: payload.summary.totalIncome,
         totalExpenses: payload.summary.netExpenses,
@@ -194,7 +197,7 @@ export class ReportService {
       };
     }
 
-    await this.db.generatedReport.update({
+    await this.deps.db.generatedReport.update({
       where: { id: reportId },
       data: {
         status: 'GENERATED',
@@ -205,31 +208,31 @@ export class ReportService {
         summary: summaryJson as object,
         generatorVersion,
         generatedAt: new Date(),
-        expiresAt: new Date(Date.now() + this.retentionHours * 3600_000),
+        expiresAt: new Date(Date.now() + this.deps.retentionHours * 3600_000),
       },
     });
 
     // ---- Upload + send. Delivery is confirmed by the outbound processor.
-    const { mediaId } = await this.provider.uploadMedia(file, MIME[report.format], report.fileName);
-    await this.db.generatedReport.update({
+    const { mediaId } = await this.deps.provider.uploadMedia(file, MIME[report.format], report.fileName);
+    await this.deps.db.generatedReport.update({
       where: { id: reportId },
       data: { status: 'UPLOADED', whatsappMediaId: mediaId },
     });
     const caption = this.caption(report.type, report.format, start, end, report.currency, summaryJson ?? {});
-    const outcome = await this.sender.send(user, {
+    const outcome = await this.deps.sender.send(user, {
       kind: 'document',
       mediaId,
       filename: report.fileName,
       caption,
     });
     if (outcome.status === 'blocked_outside_window') {
-      await this.db.generatedReport.update({
+      await this.deps.db.generatedReport.update({
         where: { id: reportId },
         data: { status: 'FAILED', errorMessage: 'WhatsApp 24h window closed' },
       });
       return 'skipped';
     }
-    await this.db.generatedReport.update({
+    await this.deps.db.generatedReport.update({
       where: { id: reportId },
       data: { outboundMessageId: outcome.messageId },
     });
@@ -250,12 +253,12 @@ export class ReportService {
         : report.scope === 'EXPENSE_ONLY' || report.scope === 'CATEGORY'
           ? ['EXPENSE', 'REFUND']
           : undefined;
-    const rows = await this.finance.ledger(user.id, start, end, {
+    const rows = await this.deps.finance.ledger(user.id, start, end, {
       ...(types && { types }),
       ...(report.scope === 'CATEGORY' && filters.categoryId && { categoryIds: [filters.categoryId] }),
     });
     // Isolation check input: ids that genuinely belong to this user in range.
-    const owned = await this.db.transaction.findMany({
+    const owned = await this.deps.db.transaction.findMany({
       where: { userId: user.id, transactionDate: { gte: toDbDate(start), lte: toDbDate(end) } },
       select: { id: true },
     });
@@ -264,7 +267,7 @@ export class ReportService {
     const prevEnd = addDays(start, -1);
     const isMonth = report.type === 'MONTHLY';
     const prevStart = isMonth ? addMonths(start, -1) : addDays(start, -span);
-    const prevRows = await this.finance.ledger(user.id, prevStart, prevEnd, types ? { types } : {});
+    const prevRows = await this.deps.finance.ledger(user.id, prevStart, prevEnd, types ? { types } : {});
     const previous = summarize(prevRows, { currency: user.currency, start: prevStart, end: prevEnd });
 
     const withBudgets = report.scope !== 'INCOME_ONLY';
@@ -272,14 +275,14 @@ export class ReportService {
       ? await Promise.all(
           monthsInRange(start, end).map(async (month) => ({
             month,
-            statuses: (await this.budgets.status(user.id, user.currency, month)).filter(
+            statuses: (await this.deps.budgets.status(user.id, user.currency, month)).filter(
               (s) => report.scope !== 'CATEGORY' || s.categoryId === filters.categoryId,
             ),
           })),
         )
       : [];
 
-    const schedules = await this.recurring.list(user.id);
+    const schedules = await this.deps.recurring.list(user.id);
     const recurring = schedules
       .filter(
         (r) =>
@@ -299,7 +302,7 @@ export class ReportService {
 
     const balances =
       report.scope === 'FULL'
-        ? await this.finance.periodBalances(user.id, start, end)
+        ? await this.deps.finance.periodBalances(user.id, start, end)
         : { opening: null, closing: null, note: 'Not shown for filtered reports.' };
 
     const { payload } = buildReportPayload({
@@ -365,13 +368,13 @@ export class ReportService {
     messageId: string,
     event: 'ACCEPTED' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED',
   ): Promise<void> {
-    const report = await this.db.generatedReport.findFirst({ where: { outboundMessageId: messageId } });
+    const report = await this.deps.db.generatedReport.findFirst({ where: { outboundMessageId: messageId } });
     if (!report) return;
     const next =
       event === 'ACCEPTED' || event === 'SENT' ? 'SENT' : event === 'FAILED' ? 'FAILED' : 'DELIVERED';
     const rank: Record<string, number> = { UPLOADED: 0, SENT: 1, DELIVERED: 2, FAILED: 3 };
     if ((rank[next] ?? 0) <= (rank[report.status] ?? 0) && next !== 'FAILED') return;
-    await this.db.generatedReport.update({
+    await this.deps.db.generatedReport.update({
       where: { id: report.id },
       data: {
         status: next,
@@ -379,9 +382,9 @@ export class ReportService {
       },
     });
     if (next === 'FAILED') {
-      const user = await this.db.user.findUnique({ where: { id: report.userId } });
+      const user = await this.deps.db.user.findUnique({ where: { id: report.userId } });
       if (user) {
-        await this.sender.send(user, {
+        await this.deps.sender.send(user, {
           kind: 'text',
           body: "Sorry, WhatsApp couldn't deliver your report file. Please ask again in a moment and I'll resend it.",
         });
@@ -390,16 +393,16 @@ export class ReportService {
   }
 
   async onFinalFailure(reportId: string, err: Error): Promise<void> {
-    const report = await this.db.generatedReport.findUnique({
+    const report = await this.deps.db.generatedReport.findUnique({
       where: { id: reportId },
       include: { user: true },
     });
     if (!report || ['SENT', 'DELIVERED'].includes(report.status)) return;
-    await this.db.generatedReport.update({
+    await this.deps.db.generatedReport.update({
       where: { id: reportId },
       data: { status: 'FAILED', errorMessage: err.message.slice(0, 300) },
     });
-    await this.sender.send(report.user, {
+    await this.deps.sender.send(report.user, {
       kind: 'text',
       body: "Sorry, I couldn't generate your report right now. Nothing was sent. Please try again in a few minutes.",
     });
@@ -407,13 +410,13 @@ export class ReportService {
 
   /** Deletes expired report files (retention). */
   async expireFiles(now = new Date()): Promise<number> {
-    const expired = await this.db.generatedReport.findMany({
+    const expired = await this.deps.db.generatedReport.findMany({
       where: { expiresAt: { lt: now }, storageKey: { not: null } },
       take: 500,
     });
     for (const r of expired) {
-      if (r.storageKey) await this.files.delete(r.storageKey);
-      await this.db.generatedReport.update({
+      if (r.storageKey) await this.deps.files.delete(r.storageKey);
+      await this.deps.db.generatedReport.update({
         where: { id: r.id },
         // Keep the delivery outcome (SENT/DELIVERED/FAILED) for history; only
         // undelivered files become EXPIRED.

@@ -9,6 +9,7 @@ POST /ocr/receipt  body: raw JPEG/PNG/WEBP bytes (Content-Type: image/*)  header
   -> 401 bad key · 413 > 16 MB · 422 not a readable image · 503 OCR engine unavailable
 GET /health
 """
+
 from __future__ import annotations
 
 import base64
@@ -18,7 +19,7 @@ import logging
 import os
 import time
 from datetime import date
-from typing import Literal, Optional
+from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -28,8 +29,8 @@ from pydantic import ValidationError
 from . import GENERATOR_VERSION
 from .excel_generator import generate_xlsx
 from .models import ReportPayload
+from .ocr import ImageError, OcrUnavailable, read_receipt
 from .pdf_generator import generate_pdf
-from .receipt_ocr import ImageError, OcrUnavailable, read_receipt
 from .report_calculator import reconcile
 from .validators import validate_pdf, validate_xlsx
 
@@ -37,7 +38,10 @@ MAX_BODY_BYTES = 25 * 1024 * 1024
 MAX_IMAGE_BYTES = 16 * 1024 * 1024  # = MAX_MEDIA_BYTES on the Node side
 IMAGE_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
 
-logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO").upper(), format='{"level":"%(levelname)s","service":"reporting","msg":"%(message)s"}')
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+    format='{"level":"%(levelname)s","service":"reporting","msg":"%(message)s"}',
+)
 log = logging.getLogger("reporting")
 
 
@@ -86,7 +90,10 @@ async def render(fmt: Literal["xlsx", "pdf"], request: Request, x_api_key: str =
         payload = ReportPayload.model_validate_json(raw)
     except ValidationError as e:
         # Field paths only - never echo values (financial data).
-        raise HTTPException(status_code=422, detail={"error": "invalid payload", "fields": [".".join(map(str, x["loc"])) for x in e.errors()][:20]})
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "invalid payload", "fields": [".".join(map(str, x["loc"])) for x in e.errors()][:20]},
+        ) from None
 
     problems = reconcile(payload)
     if problems:
@@ -106,21 +113,31 @@ async def render(fmt: Literal["xlsx", "pdf"], request: Request, x_api_key: str =
         raise HTTPException(status_code=500, detail="render failed") from None
 
     failed = [c.name for c in checks if not c.ok]
-    log.info("report %s rendered %s in %.0f ms (%d bytes, %d checks, %d failed)", payload.reportId, fmt, (time.perf_counter() - started) * 1000, len(data), len(checks), len(failed))
-    return JSONResponse({
-        "file_base64": base64.b64encode(data).decode(),
-        "sha256": hashlib.sha256(data).hexdigest(),
-        "size": len(data),
-        "generator_version": GENERATOR_VERSION,
-        "checks": [c.as_dict() for c in checks],
-    })
+    log.info(
+        "report %s rendered %s in %.0f ms (%d bytes, %d checks, %d failed)",
+        payload.reportId,
+        fmt,
+        (time.perf_counter() - started) * 1000,
+        len(data),
+        len(checks),
+        len(failed),
+    )
+    return JSONResponse(
+        {
+            "file_base64": base64.b64encode(data).decode(),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "size": len(data),
+            "generator_version": GENERATOR_VERSION,
+            "checks": [c.as_dict() for c in checks],
+        }
+    )
 
 
 @app.post("/ocr/receipt")
 async def ocr_receipt(
     request: Request,
     x_api_key: str = Header(default=""),
-    today: Optional[date] = Query(default=None),
+    today: date | None = Query(default=None),
 ) -> JSONResponse:
     """Read a receipt photo or UPI payment screenshot. Logs counts and timings only, never content."""
     _authorize(x_api_key)
@@ -145,7 +162,11 @@ async def ocr_receipt(
         raise HTTPException(status_code=500, detail="ocr failed") from None
     log.info(
         "ocr %s in %.0f ms (%d lines, amount=%s, date=%s, confidence=%.2f)",
-        result.detected_kind, (time.perf_counter() - started) * 1000, result.line_count,
-        "yes" if result.amount else "no", "yes" if result.date else "no", result.confidence,
+        result.detected_kind,
+        (time.perf_counter() - started) * 1000,
+        result.line_count,
+        "yes" if result.amount else "no",
+        "yes" if result.date else "no",
+        result.confidence,
     )
     return JSONResponse(result.model_dump())

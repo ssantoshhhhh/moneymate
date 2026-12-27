@@ -11,6 +11,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
+from pydantic import ValidationError
 
 from app.excel_generator import SHEETS, TX_HEADERS, generate_xlsx
 from app.main import app
@@ -35,13 +36,14 @@ def workbook(payload: dict):
 
 # --------------------------------------------------------------- contract & integrity
 
+
 def test_fixture_parses_and_reconciles(sample):
     assert reconcile(ReportPayload.model_validate(sample)) == []
 
 
 def test_rejects_floats_for_money(sample):
     sample["summary"]["totalIncome"] = 39500.0
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         ReportPayload.model_validate(sample)
 
 
@@ -70,6 +72,7 @@ def test_unknown_fields_rejected(sample):
 
 
 # --------------------------------------------------------------- API
+
 
 def test_requires_api_key(sample):
     assert client.post("/render/xlsx", json=sample).status_code == 401
@@ -102,6 +105,7 @@ def test_render_pdf_endpoint(sample):
 
 # --------------------------------------------------------------- workbook structure
 
+
 def test_eight_sheets_in_order_plus_hidden_checks(sample):
     _, _, _, wb = workbook(sample)
     assert wb.sheetnames[:8] == SHEETS
@@ -130,7 +134,9 @@ def test_transactions_sheet(sample):
 def test_transaction_totals_are_formulas(sample):
     _, _, _, wb = workbook(sample)
     ws = wb["All Transactions"]
-    formulas = [c.value for row in ws.iter_rows() for c in row if isinstance(c.value, str) and c.value.startswith("=SUMIFS")]
+    formulas = [
+        c.value for row in ws.iter_rows() for c in row if isinstance(c.value, str) and c.value.startswith("=SUMIFS")
+    ]
     assert len(formulas) == 3
 
 
@@ -151,7 +157,9 @@ def test_daily_breakdown_covers_every_date(sample):
     days = [r[0] for r in ws.iter_rows(min_row=2, max_row=32, values_only=True)]
     assert len(days) == 31
     assert days[0].date() == date(2026, 12, 1) and days[-1].date() == date(2026, 12, 31)
-    assert abs(sum(Decimal(str(r[3])) for r in ws.iter_rows(min_row=2, max_row=32, values_only=True)) - p.summary.totalExpenses) < Decimal("0.01")
+    assert abs(
+        sum(Decimal(str(r[3])) for r in ws.iter_rows(min_row=2, max_row=32, values_only=True)) - p.summary.totalExpenses
+    ) < Decimal("0.01")
 
 
 def test_budget_sheet_highlights_exceeded(sample):
@@ -189,7 +197,12 @@ def test_charts_and_recalc_flag(sample):
         assert 'fullCalcOnLoad="1"' in z.read("xl/workbook.xml").decode()
         titles = " ".join(z.read(n).decode() for n in names)
     assert len(names) == charts == 6  # 3 summary + category + daily + budget
-    for title in ["Income vs Expenses", "Category-wise Spending Distribution", "Spending Trend", "Daily Spending Trend"]:
+    for title in [
+        "Income vs Expenses",
+        "Category-wise Spending Distribution",
+        "Spending Trend",
+        "Daily Spending Trend",
+    ]:
         assert title in titles
     assert all(c.ok for c in validate_xlsx(data, p, charts))
 
@@ -211,15 +224,60 @@ def test_large_period_50k_rows_under_time_budget(sample):
     for i in range(50_000):
         d = start + timedelta(days=rng.randrange(365))
         amt = Decimal(rng.randrange(100, 500_00)) / 100
-        txs.append({**sample["transactions"][3], "id": f"big-{i}", "date": d.isoformat(), "amount": f"{amt:.2f}", "type": "EXPENSE", "category": "Food", "transferDirection": None, "currency": "INR"})
+        txs.append(
+            {
+                **sample["transactions"][3],
+                "id": f"big-{i}",
+                "date": d.isoformat(),
+                "amount": f"{amt:.2f}",
+                "type": "EXPENSE",
+                "category": "Food",
+                "transferDirection": None,
+                "currency": "INR",
+            }
+        )
         daily[d] = daily.get(d, Decimal(0)) + amt
     total = sum(daily.values(), Decimal(0))
     big["meta"].update(startDate="2026-01-01", endDate="2026-12-31", type="YEARLY")
     big["transactions"] = txs
-    big["daily"] = [{"date": (start + timedelta(days=k)).isoformat(), "day": "Day", "income": "0.00", "expenses": f"{daily.get(start + timedelta(days=k), Decimal(0)):.2f}", "refunds": "0.00", "net": f"{-daily.get(start + timedelta(days=k), Decimal(0)):.2f}", "count": 0} for k in range(365)]
-    big["categoryBreakdown"] = [{"category": "Food", "total": f"{total:.2f}", "refunds": "0.00", "net": f"{total:.2f}", "share": "1", "count": 50_000, "average": "1.00", "highest": "1.00", "lowest": "1.00"}]
+    big["daily"] = [
+        {
+            "date": (start + timedelta(days=k)).isoformat(),
+            "day": "Day",
+            "income": "0.00",
+            "expenses": f"{daily.get(start + timedelta(days=k), Decimal(0)):.2f}",
+            "refunds": "0.00",
+            "net": f"{-daily.get(start + timedelta(days=k), Decimal(0)):.2f}",
+            "count": 0,
+        }
+        for k in range(365)
+    ]
+    big["categoryBreakdown"] = [
+        {
+            "category": "Food",
+            "total": f"{total:.2f}",
+            "refunds": "0.00",
+            "net": f"{total:.2f}",
+            "share": "1",
+            "count": 50_000,
+            "average": "1.00",
+            "highest": "1.00",
+            "lowest": "1.00",
+        }
+    ]
     big["income"] = []
-    big["summary"].update(totalIncome="0.00", totalExpenses=f"{total:.2f}", totalRefunds="0.00", netExpenses=f"{total:.2f}", netCashFlow=f"{-total:.2f}", totalTransfersOut="0.00", totalTransfersIn="0.00", transactionCount=50_000, savingsRate=None, savingsAmount="0.00")
+    big["summary"].update(
+        totalIncome="0.00",
+        totalExpenses=f"{total:.2f}",
+        totalRefunds="0.00",
+        netExpenses=f"{total:.2f}",
+        netCashFlow=f"{-total:.2f}",
+        totalTransfersOut="0.00",
+        totalTransfersIn="0.00",
+        transactionCount=50_000,
+        savingsRate=None,
+        savingsAmount="0.00",
+    )
     p = ReportPayload.model_validate(big)
     assert reconcile(p) == []
     t0 = time.perf_counter()
@@ -230,6 +288,7 @@ def test_large_period_50k_rows_under_time_budget(sample):
 
 
 # --------------------------------------------------------------- PDF
+
 
 def test_pdf_generation_and_money_format(sample):
     p = ReportPayload.model_validate(sample)
@@ -253,7 +312,12 @@ def test_user_text_never_becomes_a_formula_or_pdf_markup(sample):
     p = ReportPayload.model_validate(sample)
     data, _, _ = generate_xlsx(p)
     wb = load_workbook(io.BytesIO(data))
-    cells = [c for row in wb["All Transactions"].iter_rows() for c in row if isinstance(c.value, str) and "HYPERLINK" in c.value]
+    cells = [
+        c
+        for row in wb["All Transactions"].iter_rows()
+        for c in row
+        if isinstance(c.value, str) and "HYPERLINK" in c.value
+    ]
     assert cells and all(c.data_type == "s" and not c.value.startswith("=") for c in cells)
     pdf = generate_pdf(p)
     assert b"evil.example" not in pdf.split(b"/URI")[0] if b"/URI" in pdf else True

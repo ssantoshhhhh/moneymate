@@ -5,6 +5,7 @@ Numbers come from the verified payload. Headline figures are written as values
 the hidden _checks sheet use formulas so the workbook stays auditable in
 Excel. The workbook asks Excel to recalculate on open.
 """
+
 from __future__ import annotations
 
 import io
@@ -23,7 +24,7 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
 
 from . import theme
-from .models import ReportPayload
+from .models import ReportPayload, Summary
 
 SHEETS = [
     "Executive Summary",
@@ -38,8 +39,18 @@ SHEETS = [
 CHECKS_SHEET = "_checks"
 
 TX_HEADERS = [
-    "Transaction ID", "Date", "Time", "Description", "Merchant", "Type", "Category",
-    "Amount", "Currency", "Payment Method", "Transaction Source", "Created At",
+    "Transaction ID",
+    "Date",
+    "Time",
+    "Description",
+    "Merchant",
+    "Type",
+    "Category",
+    "Amount",
+    "Currency",
+    "Payment Method",
+    "Transaction Source",
+    "Created At",
 ]
 
 HEADER_FONT = Font(name=theme.FONT_NAME, bold=True, color="FFFFFF", size=11)
@@ -67,6 +78,47 @@ def safe_text(value: object) -> object:
 def _f(d: Decimal | None) -> float | None:
     """openpyxl stores numbers as floats; 2-dp rounding keeps cells exact to the paisa."""
     return None if d is None else float(round(d, 2))
+
+
+def _key_figures(s: Summary) -> list[tuple[str, object, str]]:
+    """(label, value, kind) rows of the "Key figures" table; kind picks the number format."""
+    hx = s.highestExpense
+    return [
+        ("Opening balance", _f(s.openingBalance) if s.openingBalance is not None else "Not available", "money"),
+        ("Total income", _f(s.totalIncome), "money"),
+        ("Total expenses", _f(s.totalExpenses), "money"),
+        ("Total refunds", _f(s.totalRefunds), "money"),
+        ("Net expenses (after refunds)", _f(s.netExpenses), "money"),
+        ("Transfers between accounts (excluded)", _f(s.totalTransfersOut), "money"),
+        ("Net cash flow", _f(s.netCashFlow), "money"),
+        ("Closing balance", _f(s.closingBalance) if s.closingBalance is not None else "Not available", "money"),
+        ("Savings (income minus spending)", _f(s.savingsAmount), "money"),
+        ("Savings rate", float(s.savingsRate) if s.savingsRate is not None else "n/a", "pct"),
+        ("Total transactions", s.transactionCount, "int"),
+        ("Average daily expenses", _f(s.averageDailyExpense), "money"),
+        ("Highest expense", _f(hx.amount) if hx else "-", "money"),
+        (
+            "Highest expense detail",
+            safe_text(f"{hx.description or hx.category or 'Expense'} on {hx.date:%d-%m-%Y}") if hx else "-",
+            "text",
+        ),
+        ("Highest expense category", s.highestExpenseCategory or "-", "text"),
+    ]
+
+
+def _summary_notes(p: ReportPayload) -> list[str]:
+    """Plain-language caveats printed under the key figures."""
+    s = p.summary
+    notes = [f"Balances: {s.balanceNote}"]
+    notes.append("Transfers between your own accounts are not counted as income or expenses.")
+    notes.append("Refunds are shown separately and reduce net expenses.")
+    notes.append("Scheduled recurring payments (last sheet) are NOT included in any totals.")
+    if p.excludedForeignCurrency:
+        notes.append(
+            f"{len(p.excludedForeignCurrency)} transaction(s) in other currencies are not converted or totalled: "
+            + "; ".join(f"{x.amount} {x.currency} ({x.date:%d-%m-%Y})" for x in p.excludedForeignCurrency[:5])
+        )
+    return notes
 
 
 class ExcelReport:
@@ -153,29 +205,14 @@ class ExcelReport:
         ws["A2"] = self._period_text()
         ws["A2"].font = SUBTITLE_FONT
         generated = datetime.fromisoformat(m.generatedAt.replace("Z", "+00:00")).astimezone(self.tz)
-        ws["A3"] = f"Generated: {generated:%d-%m-%Y %H:%M} ({m.timezone})" + (f"  ·  Prepared for {m.userDisplayName}" if m.userDisplayName else "")
+        ws["A3"] = f"Generated: {generated:%d-%m-%Y %H:%M} ({m.timezone})" + (
+            f"  ·  Prepared for {m.userDisplayName}" if m.userDisplayName else ""
+        )
         ws["A3"].font = SUBTITLE_FONT
 
         ws["A5"] = "Key figures"
         ws["A5"].font = Font(name=theme.FONT_NAME, bold=True, size=12, color=theme.PRIMARY)
-        hx = s.highestExpense
-        rows: list[tuple[str, object, str]] = [
-            ("Opening balance", _f(s.openingBalance) if s.openingBalance is not None else "Not available", "money"),
-            ("Total income", _f(s.totalIncome), "money"),
-            ("Total expenses", _f(s.totalExpenses), "money"),
-            ("Total refunds", _f(s.totalRefunds), "money"),
-            ("Net expenses (after refunds)", _f(s.netExpenses), "money"),
-            ("Transfers between accounts (excluded)", _f(s.totalTransfersOut), "money"),
-            ("Net cash flow", _f(s.netCashFlow), "money"),
-            ("Closing balance", _f(s.closingBalance) if s.closingBalance is not None else "Not available", "money"),
-            ("Savings (income minus spending)", _f(s.savingsAmount), "money"),
-            ("Savings rate", float(s.savingsRate) if s.savingsRate is not None else "n/a", "pct"),
-            ("Total transactions", s.transactionCount, "int"),
-            ("Average daily expenses", _f(s.averageDailyExpense), "money"),
-            ("Highest expense", _f(hx.amount) if hx else "-", "money"),
-            ("Highest expense detail", safe_text(f"{hx.description or hx.category or 'Expense'} on {hx.date:%d-%m-%Y}") if hx else "-", "text"),
-            ("Highest expense category", s.highestExpenseCategory or "-", "text"),
-        ]
+        rows = _key_figures(s)
         r = 6
         for label, value, kind in rows:
             a = ws.cell(row=r, column=1, value=label)
@@ -188,26 +225,26 @@ class ExcelReport:
                 b.number_format = theme.PERCENT_FORMAT
             b.alignment = Alignment(horizontal="right")
             if label == "Net cash flow":
-                b.font = Font(name=theme.FONT_NAME, bold=True, color=theme.INCOME if s.netCashFlow >= 0 else theme.EXPENSE)
+                b.font = Font(
+                    name=theme.FONT_NAME, bold=True, color=theme.INCOME if s.netCashFlow >= 0 else theme.EXPENSE
+                )
             r += 1
         self.summary_rows = {label: 6 + i for i, (label, _, _) in enumerate(rows)}
 
-        notes = [f"Balances: {s.balanceNote}"]
-        notes.append("Transfers between your own accounts are not counted as income or expenses.")
-        notes.append("Refunds are shown separately and reduce net expenses.")
-        notes.append("Scheduled recurring payments (last sheet) are NOT included in any totals.")
-        if p.excludedForeignCurrency:
-            notes.append(f"{len(p.excludedForeignCurrency)} transaction(s) in other currencies are not converted or totalled: "
-                         + "; ".join(f"{x.amount} {x.currency} ({x.date:%d-%m-%Y})" for x in p.excludedForeignCurrency[:5]))
+        notes = _summary_notes(p)
         r += 1
-        ws.cell(row=r, column=1, value="Notes").font = Font(name=theme.FONT_NAME, bold=True, size=12, color=theme.PRIMARY)
+        ws.cell(row=r, column=1, value="Notes").font = Font(
+            name=theme.FONT_NAME, bold=True, size=12, color=theme.PRIMARY
+        )
         for n in notes:
             r += 1
             c = ws.cell(row=r, column=1, value=n)
             c.font = Font(name=theme.FONT_NAME, color=theme.MUTED, size=10)
         if p.observations:
             r += 2
-            ws.cell(row=r, column=1, value="Observations").font = Font(name=theme.FONT_NAME, bold=True, size=12, color=theme.PRIMARY)
+            ws.cell(row=r, column=1, value="Observations").font = Font(
+                name=theme.FONT_NAME, bold=True, size=12, color=theme.PRIMARY
+            )
             for o in p.observations:
                 r += 1
                 ws.cell(row=r, column=1, value=safe_text(f"• {o}")).font = BODY_FONT
@@ -217,7 +254,13 @@ class ExcelReport:
         for c in (ws["J5"], ws["K5"]):
             c.font, c.fill = HEADER_FONT, HEADER_FILL
         for i, (label, value) in enumerate(
-            [("Income", s.totalIncome), ("Expenses", s.netExpenses), ("Refunds", s.totalRefunds), ("Net cash flow", s.netCashFlow)], start=6
+            [
+                ("Income", s.totalIncome),
+                ("Expenses", s.netExpenses),
+                ("Refunds", s.totalRefunds),
+                ("Net cash flow", s.netCashFlow),
+            ],
+            start=6,
         ):
             ws.cell(row=i, column=10, value=label)
             self._money(ws.cell(row=i, column=11, value=_f(value)))
@@ -266,13 +309,22 @@ class ExcelReport:
         r = 1
         for t in rows:
             r += 1
-            created = datetime.fromisoformat(t.createdAt.replace("Z", "+00:00")).astimezone(self.tz).replace(tzinfo=None)
+            created = (
+                datetime.fromisoformat(t.createdAt.replace("Z", "+00:00")).astimezone(self.tz).replace(tzinfo=None)
+            )
             values = [
-                t.id, t.date, t.time, safe_text(t.description), safe_text(t.merchant),
+                t.id,
+                t.date,
+                t.time,
+                safe_text(t.description),
+                safe_text(t.merchant),
                 t.type if t.type != "TRANSFER" else f"TRANSFER {t.transferDirection or ''}".strip(),
                 safe_text(t.category) or ("-" if t.type == "TRANSFER" else "Uncategorised"),
-                _f(t.amount), t.currency, (t.paymentMethod or "").replace("_", " ").title() or None,
-                t.source.title(), created,
+                _f(t.amount),
+                t.currency,
+                (t.paymentMethod or "").replace("_", " ").title() or None,
+                t.source.title(),
+                created,
             ]
             for col, v in enumerate(values, start=1):
                 c = ws.cell(row=r, column=col, value=v)
@@ -288,7 +340,9 @@ class ExcelReport:
         rng = f"A2:{get_column_letter(len(TX_HEADERS))}{r}"
         for kind, color in [("INCOME", theme.INCOME), ("EXPENSE", theme.EXPENSE), ("REFUND", theme.REFUND)]:
             ws.conditional_formatting.add(rng, FormulaRule(formula=[f'$F2="{kind}"'], font=Font(color=color)))
-        ws.conditional_formatting.add(rng, FormulaRule(formula=['LEFT($F2,8)="TRANSFER"'], font=Font(color=theme.TRANSFER, italic=True)))
+        ws.conditional_formatting.add(
+            rng, FormulaRule(formula=['LEFT($F2,8)="TRANSFER"'], font=Font(color=theme.TRANSFER, italic=True))
+        )
 
         # Totals block (formulas over the table range).
         t0 = r + 2
@@ -308,7 +362,16 @@ class ExcelReport:
         return r
 
     def _categories(self, ws: Worksheet) -> int:
-        headers = ["Category", "Total Expenses", "Percentage of Total Expenses", "Transaction Count", "Average Transaction", "Highest Transaction", "Lowest Transaction", "Refunds"]
+        headers = [
+            "Category",
+            "Total Expenses",
+            "Percentage of Total Expenses",
+            "Transaction Count",
+            "Average Transaction",
+            "Highest Transaction",
+            "Lowest Transaction",
+            "Refunds",
+        ]
         self._header(ws, 1, headers)
         self._widths(ws, [22, 16, 16, 13, 16, 16, 16, 13])
         ws.freeze_panes = "A2"
@@ -364,7 +427,9 @@ class ExcelReport:
             if d.day in ("Saturday", "Sunday"):
                 ws.cell(row=r, column=2).font = Font(name=theme.FONT_NAME, color=theme.MUTED)
         self._table(ws, "DailyBreakdown", 1, r, len(headers))
-        ws.conditional_formatting.add(f"F2:F{r}", CellIsRule(operator="lessThan", formula=["0"], font=Font(color=theme.EXPENSE)))
+        ws.conditional_formatting.add(
+            f"F2:F{r}", CellIsRule(operator="lessThan", formula=["0"], font=Font(color=theme.EXPENSE))
+        )
         tr = r + 1
         ws.cell(row=tr, column=1, value="Total").font = TOTAL_FONT
         for col in range(3, 8):
@@ -384,7 +449,15 @@ class ExcelReport:
         return r
 
     def _income(self, ws: Worksheet) -> None:
-        headers = ["Income Category", "Total Income", "Share of Income", "Transaction Count", "Average Income", "Highest Income Transaction", "Income Source"]
+        headers = [
+            "Income Category",
+            "Total Income",
+            "Share of Income",
+            "Transaction Count",
+            "Average Income",
+            "Highest Income Transaction",
+            "Income Source",
+        ]
         r = self._title(ws, "Income Analysis", len(headers))
         self._header(ws, r, headers)
         self._widths(ws, [22, 16, 12, 13, 16, 18, 40])
@@ -394,7 +467,9 @@ class ExcelReport:
             ws.cell(row=r, column=1, value=safe_text(line.category))
             for col, v in [(2, line.total), (5, line.average), (6, line.highest)]:
                 self._money(ws.cell(row=r, column=col, value=_f(v)))
-            ws.cell(row=r, column=3, value=float(line.share) if line.share is not None else None).number_format = theme.PERCENT_FORMAT
+            ws.cell(
+                row=r, column=3, value=float(line.share) if line.share is not None else None
+            ).number_format = theme.PERCENT_FORMAT
             ws.cell(row=r, column=4, value=line.count)
             ws.cell(row=r, column=7, value=safe_text(line.sources) or "-")
         if r < first:
@@ -408,7 +483,17 @@ class ExcelReport:
         ws.cell(row=r + 1, column=1, value="Total").font = TOTAL_FONT
 
     def _expenses(self, ws: Worksheet) -> None:
-        headers = ["Expense Category", "Total Expenses", "Transaction Count", "Average Expense", "Highest Expense", "Lowest Expense", "Percentage Contribution", "Refunds", "Net Expenses"]
+        headers = [
+            "Expense Category",
+            "Total Expenses",
+            "Transaction Count",
+            "Average Expense",
+            "Highest Expense",
+            "Lowest Expense",
+            "Percentage Contribution",
+            "Refunds",
+            "Net Expenses",
+        ]
         r = self._title(ws, "Expense Analysis", len(headers))
         self._header(ws, r, headers)
         self._widths(ws, [22, 16, 13, 16, 16, 16, 14, 13, 16])
@@ -419,7 +504,9 @@ class ExcelReport:
             for col, v in [(2, c.total), (4, c.average), (5, c.highest), (6, c.lowest), (8, c.refunds), (9, c.net)]:
                 self._money(ws.cell(row=r, column=col, value=_f(v)))
             ws.cell(row=r, column=3, value=c.count)
-            ws.cell(row=r, column=7, value=float(c.share) if c.share is not None else None).number_format = theme.PERCENT_FORMAT
+            ws.cell(
+                row=r, column=7, value=float(c.share) if c.share is not None else None
+            ).number_format = theme.PERCENT_FORMAT
         if r < first:
             self._empty_note(ws, first, "No expenses recorded in this period.")
             return
@@ -427,17 +514,29 @@ class ExcelReport:
         ws.freeze_panes = f"A{first}"
         ws.cell(row=r + 1, column=1, value="Total").font = TOTAL_FONT
         for col in (2, 3, 8, 9):
-            c = ws.cell(row=r + 1, column=col, value=f"=SUM({get_column_letter(col)}{first}:{get_column_letter(col)}{r})")
+            c = ws.cell(
+                row=r + 1, column=col, value=f"=SUM({get_column_letter(col)}{first}:{get_column_letter(col)}{r})"
+            )
             c.font, c.border = TOTAL_FONT, TOTAL_BORDER
             if col != 3:
                 self._money(c)
 
     def _budgets(self, ws: Worksheet) -> None:
-        headers = ["Month", "Category", "Allocated Budget", "Actual Spending", "Remaining Budget", "Budget Utilization", "Budget Status"]
+        headers = [
+            "Month",
+            "Category",
+            "Allocated Budget",
+            "Actual Spending",
+            "Remaining Budget",
+            "Budget Utilization",
+            "Budget Status",
+        ]
         r = self._title(ws, "Budget Analysis", len(headers))
         self._widths(ws, [16, 22, 16, 16, 16, 14, 14])
         if not self.p.budgets.available:
-            self._empty_note(ws, r, "No budgets were set for this period. Set one on WhatsApp, e.g. \"Set my food budget to 5000\".")
+            self._empty_note(
+                ws, r, 'No budgets were set for this period. Set one on WhatsApp, e.g. "Set my food budget to 5000".'
+            )
             return
         self._header(ws, r, headers)
         first = r + 1
@@ -452,8 +551,21 @@ class ExcelReport:
             ws.cell(row=r, column=7, value=b.status)
         self._table(ws, "BudgetAnalysis", first - 1, r, len(headers))
         rng = f"A{first}:G{r}"
-        ws.conditional_formatting.add(rng, FormulaRule(formula=[f"$D{first}>$C{first}"], fill=PatternFill("solid", bgColor=theme.EXCEEDED_FILL), font=Font(color=theme.EXPENSE, bold=True)))
-        ws.conditional_formatting.add(rng, FormulaRule(formula=[f"AND($D{first}>=0.8*$C{first},$D{first}<=$C{first})"], fill=PatternFill("solid", bgColor=theme.NEAR_FILL)))
+        ws.conditional_formatting.add(
+            rng,
+            FormulaRule(
+                formula=[f"$D{first}>$C{first}"],
+                fill=PatternFill("solid", bgColor=theme.EXCEEDED_FILL),
+                font=Font(color=theme.EXPENSE, bold=True),
+            ),
+        )
+        ws.conditional_formatting.add(
+            rng,
+            FormulaRule(
+                formula=[f"AND($D{first}>=0.8*$C{first},$D{first}<=$C{first})"],
+                fill=PatternFill("solid", bgColor=theme.NEAR_FILL),
+            ),
+        )
         self.expected_charts += 1
         chart = BarChart()
         chart.title = "Budget vs Actual"
@@ -465,7 +577,11 @@ class ExcelReport:
     def _recurring(self, ws: Worksheet) -> None:
         headers = ["Description", "Category", "Type", "Amount", "Frequency", "Next Payment Date", "Status", "Mode"]
         r = self._title(ws, "Recurring Transactions", len(headers))
-        banner = ws.cell(row=3, column=1, value="Scheduled payments - NOT actual transactions and NOT included in any totals in this report.")
+        banner = ws.cell(
+            row=3,
+            column=1,
+            value="Scheduled payments - NOT actual transactions and NOT included in any totals in this report.",
+        )
         banner.font = Font(name=theme.FONT_NAME, bold=True, color=theme.ACCENT)
         self._widths(ws, [28, 18, 10, 15, 20, 17, 11, 10])
         if not self.p.recurring.rows:
@@ -475,7 +591,16 @@ class ExcelReport:
         first = r + 1
         for x in self.p.recurring.rows:
             r += 1
-            vals = [safe_text(x.description), safe_text(x.category) or "-", x.type.title(), _f(x.amount), x.frequency, x.nextPaymentDate, x.status.title(), "Automatic" if x.mode == "AUTO" else "Confirm first"]
+            vals = [
+                safe_text(x.description),
+                safe_text(x.category) or "-",
+                x.type.title(),
+                _f(x.amount),
+                x.frequency,
+                x.nextPaymentDate,
+                x.status.title(),
+                "Automatic" if x.mode == "AUTO" else "Confirm first",
+            ]
             for col, v in enumerate(vals, start=1):
                 ws.cell(row=r, column=col, value=v)
             self._money(ws.cell(row=r, column=4))
@@ -493,11 +618,17 @@ class ExcelReport:
             tx = f"'{SHEETS[1]}'"
             rows += [
                 ("Income = transactions", _f(s.totalIncome), f'=SUMIFS({tx}!$H$2:$H${n},{tx}!$F$2:$F${n},"INCOME")'),
-                ("Expenses = transactions", _f(s.totalExpenses), f'=SUMIFS({tx}!$H$2:$H${n},{tx}!$F$2:$F${n},"EXPENSE")'),
+                (
+                    "Expenses = transactions",
+                    _f(s.totalExpenses),
+                    f'=SUMIFS({tx}!$H$2:$H${n},{tx}!$F$2:$F${n},"EXPENSE")',
+                ),
                 ("Refunds = transactions", _f(s.totalRefunds), f'=SUMIFS({tx}!$H$2:$H${n},{tx}!$F$2:$F${n},"REFUND")'),
             ]
         if self.cat_last > 1:
-            rows.append(("Net expenses = categories", _f(s.netExpenses), f"=SUM('{SHEETS[2]}'!$B$2:$B${self.cat_last})"))
+            rows.append(
+                ("Net expenses = categories", _f(s.netExpenses), f"=SUM('{SHEETS[2]}'!$B$2:$B${self.cat_last})")
+            )
         rows += [
             ("Expenses = daily", _f(s.totalExpenses), f"=SUM('{SHEETS[3]}'!$D$2:$D${self.daily_last})"),
             ("Income = daily", _f(s.totalIncome), f"=SUM('{SHEETS[3]}'!$C$2:$C${self.daily_last})"),
