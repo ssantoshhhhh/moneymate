@@ -82,16 +82,22 @@ Inside the compose network the services keep their standard ports (`postgres:543
 ## Start / stop scripts
 
 `scripts/start.sh` (`npm run up`) starts Docker Desktop if needed, runs `docker compose up -d`
-(`--build` rebuilds images), waits until all five containers are healthy, starts a cloudflared
-quick tunnel to port 47100 (reused if it is still healthy), points Meta's webhook at the tunnel URL
+(`--build` rebuilds images), waits until all five containers are healthy, starts the public tunnel
+to port 47100 (reused if it is still healthy), points Meta's webhook at the tunnel URL
 (Meta verifies it with `WHATSAPP_VERIFY_TOKEN`), and sends a WhatsApp message to `NOTIFY_WA_ID`.
 Any failure sends a "failed to start" alert instead. Runtime state lives in `.run/` (tunnel pid,
-URL, log). `scripts/stop.sh` (`npm run down`) stops the tunnel and the containers; data is kept.
+URL, `tunnel.log`). `scripts/stop.sh` (`npm run down`) stops the tunnel and the containers; data is kept.
 
 | Variable          | Meaning                                                                                         |
 | ----------------- | ----------------------------------------------------------------------------------------------- |
 | `NOTIFY_WA_ID`    | Your WhatsApp number (digits with country code) - receives the start / failure alerts           |
 | `NOTIFY_TEMPLATE` | Approved template used when you have not messaged the bot in 24 h (default `service_restarted`) |
+
+**Tunnel.** With `NGROK_AUTHTOKEN` and `NGROK_DOMAIN` set (free ngrok account: dashboard.ngrok.com ->
+"Your Authtoken" and "Domains"), the script runs `ngrok http --url https://$NGROK_DOMAIN`. The URL
+never changes, so Meta's webhook stays registered. The free plan allows one ngrok agent at a time.
+Without `NGROK_DOMAIN` it falls back to a cloudflared quick tunnel: a new random URL on every start,
+no uptime guarantee, and Cloudflare may rate-limit new tunnels (HTTP 429) after a few restarts.
 
 WhatsApp allows free-form text only within 24 hours of your last message to the bot; outside that the
 alert needs the `service_restarted` template to be approved (`npm run whatsapp:templates -- --create`).

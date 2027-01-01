@@ -5,19 +5,20 @@
 #   scripts/start.sh --build    rebuild the Docker images first (after code changes)
 #
 # Steps: Docker Desktop -> docker compose (API, worker, Postgres, Redis, reporting)
-# -> wait until healthy -> public HTTPS tunnel (cloudflared) -> point Meta's
-# webhook at it -> WhatsApp message to NOTIFY_WA_ID with the result.
+# -> wait until healthy -> public HTTPS tunnel (ngrok fixed domain, else a
+# cloudflared quick tunnel) -> point Meta's webhook at it -> WhatsApp message
+# to NOTIFY_WA_ID with the result.
 # Any failure also sends a WhatsApp alert (outbound messages need no tunnel).
 #
 # Safe to run again at any time: a healthy tunnel is reused, everything else is
 # idempotent. Secrets are read from .env and never printed.
-set -euo pipefail
+set -eEuo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RUN_DIR="$ROOT/.run"
-TUNNEL_PID="$RUN_DIR/cloudflared.pid"
+TUNNEL_PID="$RUN_DIR/tunnel.pid"
 TUNNEL_URL="$RUN_DIR/tunnel-url"
-TUNNEL_LOG="$RUN_DIR/cloudflared.log"
+TUNNEL_LOG="$RUN_DIR/tunnel.log"
 BUILD=""
 [[ "${1:-}" == "--build" ]] && BUILD="--build"
 
@@ -94,11 +95,13 @@ on_exit() {
   local rc=$1
   [[ $rc -eq 0 ]] && return 0
   printf '\n\033[31m✗ MoneyMate start failed during: %s\033[0m\n' "$STEP" >&2
-  notify "⚠️ MoneyMate failed to start on $(hostname -s) at $(date '+%H:%M') - step: $STEP. Run scripts/start.sh again or check .run/cloudflared.log and docker compose logs." "failed during $STEP" || true
+  notify "⚠️ MoneyMate failed to start on $(hostname -s) at $(date '+%H:%M') - step: $STEP. Run scripts/start.sh again or check .run/tunnel.log and docker compose logs." "failed during $STEP" || true
 }
 trap 'on_exit $?' EXIT
+# An unexpected failure (not a die) names the line instead of exiting silently.
+trap 'printf "  \033[31m✗\033[0m unexpected error at scripts/start.sh:%s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 
-for cmd in docker cloudflared curl node; do
+for cmd in docker curl node dig; do
   command -v "$cmd" >/dev/null || die "$cmd is not installed"
 done
 
@@ -126,30 +129,119 @@ wait_for 120 all_healthy || die "not every container is healthy (see: docker com
 ok "API, worker, Postgres, Redis and reporting service healthy (API on 127.0.0.1:$HOST_PORT)"
 
 # ------------------------------------------------------------------ 3. tunnel
+# ngrok with a fixed domain when NGROK_DOMAIN is set (the URL never changes, so
+# Meta's webhook stays registered); otherwise a cloudflared quick tunnel with a
+# new random URL each time (no uptime guarantee, can be rate-limited).
 STEP="public tunnel"
-say "Public HTTPS tunnel"
+NGROK_DOMAIN="${NGROK_DOMAIN:-}"; NGROK_DOMAIN="${NGROK_DOMAIN#https://}"; NGROK_DOMAIN="${NGROK_DOMAIN%/}"
+if [[ -n "$NGROK_DOMAIN" ]]; then
+  PROVIDER="ngrok"; WANT_URL="https://$NGROK_DOMAIN"
+  command -v ngrok >/dev/null || die "ngrok is not installed (brew install ngrok)"
+  [[ -n "${NGROK_AUTHTOKEN:-}" ]] || die "NGROK_AUTHTOKEN missing in .env (dashboard.ngrok.com -> Your Authtoken)"
+else
+  [[ -z "${NGROK_AUTHTOKEN:-}" ]] || die "NGROK_AUTHTOKEN is set but NGROK_DOMAIN is empty in .env (dashboard.ngrok.com -> Domains)"
+  warn "NGROK_DOMAIN not set in .env - falling back to a cloudflared quick tunnel (random URL, unreliable)"
+  PROVIDER="cloudflared quick tunnel"; WANT_URL=""
+  command -v cloudflared >/dev/null || die "cloudflared is not installed (brew install cloudflared) - or set NGROK_DOMAIN in .env"
+fi
+say "Public HTTPS tunnel ($PROVIDER)"
 URL=""
-public_ok() { [[ "$(curl -sf --max-time 10 "$URL/health")" == *'"status":"ok"'* ]]; }
+
+# A new quick-tunnel hostname can take minutes to be published, and a lookup
+# made before that is cached as "does not exist" by the router/macOS. So such a
+# host is resolved at trycloudflare.com's own nameserver and curl pinned to it.
+AUTH_NS=""
+public_ok() {
+  local host="${URL#https://}" ip pin=()
+  if [[ "$host" == *.trycloudflare.com ]]; then
+    [[ -n "$AUTH_NS" ]] || AUTH_NS=$(dig +short NS trycloudflare.com 2>/dev/null | head -1)
+    ip=$(dig +short "$host" @"${AUTH_NS:-1.1.1.1}" 2>/dev/null | grep -E '^[0-9.]+$' | head -1)
+    [[ -n "$ip" ]] || return 1
+    pin=(--resolve "$host:443:$ip")
+  fi
+  [[ "$(curl -sf --max-time 10 ${pin[@]+"${pin[@]}"} -H 'ngrok-skip-browser-warning: 1' "$URL/health")" == *'"status":"ok"'* ]]
+}
+stop_tunnel() {
+  local f
+  for f in "$TUNNEL_PID" "$RUN_DIR/cloudflared.pid"; do # cloudflared.pid: older versions of this script
+    [[ -f "$f" ]] && { kill "$(cat "$f")" 2>/dev/null || true; rm -f "$f"; }
+  done
+  rm -f "$TUNNEL_URL"; URL=""
+  sleep 1 || true
+}
+
 if [[ -f "$TUNNEL_PID" ]] && kill -0 "$(cat "$TUNNEL_PID")" 2>/dev/null && [[ -s "$TUNNEL_URL" ]]; then
   URL=$(cat "$TUNNEL_URL")
-  if public_ok; then ok "reusing running tunnel $URL"; else
-    warn "running tunnel is not answering - restarting it"
-    kill "$(cat "$TUNNEL_PID")" 2>/dev/null || true; URL=""
+  if [[ -n "$WANT_URL" && "$URL" != "$WANT_URL" ]]; then
+    warn "switching the running tunnel to $WANT_URL"; stop_tunnel
+  elif public_ok; then
+    ok "reusing running tunnel $URL"
+  else
+    warn "running tunnel is not answering - restarting it"; stop_tunnel
   fi
+else
+  stop_tunnel
 fi
-if [[ -z "$URL" ]]; then
+
+start_tunnel() {
   : >"$TUNNEL_LOG"
-  nohup cloudflared tunnel --no-autoupdate --url "http://localhost:$HOST_PORT" >>"$TUNNEL_LOG" 2>&1 &
+  if [[ "$PROVIDER" == "ngrok" ]]; then
+    # The authtoken comes from NGROK_AUTHTOKEN (exported from .env), not argv, so `ps` never shows it.
+    nohup ngrok http "http://localhost:$HOST_PORT" --url "$WANT_URL" --inspect=false \
+      --log stdout --log-format logfmt >>"$TUNNEL_LOG" 2>&1 &
+  else
+    nohup cloudflared tunnel --no-autoupdate --url "http://localhost:$HOST_PORT" >>"$TUNNEL_LOG" 2>&1 &
+  fi
   echo $! >"$TUNNEL_PID"
   disown || true
-  tunnel_up() {
+}
+tunnel_up() {
+  if [[ "$PROVIDER" == "ngrok" ]]; then
+    URL="$WANT_URL"
+    grep -q 'msg="started tunnel"' "$TUNNEL_LOG" || ! kill -0 "$(cat "$TUNNEL_PID")" 2>/dev/null
+  else
     URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$TUNNEL_LOG" | head -1)
     [[ -n "$URL" ]] && grep -q "Registered tunnel connection" "$TUNNEL_LOG"
-  }
-  wait_for 60 tunnel_up || die "cloudflared did not come up (see .run/cloudflared.log)"
-  URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$TUNNEL_LOG" | head -1)
-  echo "$URL" >"$TUNNEL_URL"
-  wait_for 90 public_ok || die "tunnel $URL does not reach the API"
+  fi
+}
+# Errors that a retry cannot fix: stop at once with the reason.
+fatal_tunnel_error() {
+  local err
+  err=$(grep -oE 'ERR_NGROK_[0-9]+' "$TUNNEL_LOG" | head -1 || true)
+  if [[ -n "$err" ]]; then
+    local why; why=$(grep -m1 'lvl=eror' "$TUNNEL_LOG" | grep -oE 'err="[^"\\]*' | sed 's/^err="//' | cut -c1-160 || true)
+    case "$err" in
+      ERR_NGROK_105 | ERR_NGROK_106 | ERR_NGROK_107) why="NGROK_AUTHTOKEN in .env is wrong ($why)" ;;
+      ERR_NGROK_108) why="another ngrok agent is already running on your account (free plan allows one) - stop it first" ;;
+      ERR_NGROK_320 | ERR_NGROK_15013) why="NGROK_DOMAIN '$NGROK_DOMAIN' is not a domain of this ngrok account ($why)" ;;
+    esac
+    die "ngrok refused to start: $why [$err] (see $TUNNEL_LOG)"
+  fi
+  # Retrying only extends Cloudflare's block; account-less tunnels have no quota guarantee.
+  grep -q "status 429" "$TUNNEL_LOG" &&
+    die "Cloudflare is rate-limiting new quick tunnels (HTTP 429) - wait 15-30 minutes, or set NGROK_DOMAIN in .env"
+  return 0
+}
+
+# Quick tunnels sometimes connect but Cloudflare never publishes the hostname
+# (NXDOMAIN even at its own nameservers); a fresh tunnel can fix it, so retry.
+TUNNEL_ATTEMPTS=3
+if [[ -z "$URL" ]]; then
+  for attempt in $(seq 1 $TUNNEL_ATTEMPTS); do
+    start_tunnel
+    if wait_for 60 tunnel_up && kill -0 "$(cat "$TUNNEL_PID")" 2>/dev/null; then
+      echo "$URL" >"$TUNNEL_URL"
+      wait_for 180 public_ok && break
+      fatal_tunnel_error
+      warn "tunnel $URL does not reach the API (attempt $attempt/$TUNNEL_ATTEMPTS)"
+    else
+      fatal_tunnel_error
+      warn "$PROVIDER did not come up (attempt $attempt/$TUNNEL_ATTEMPTS)"
+    fi
+    stop_tunnel
+    sleep 3 || true
+  done
+  [[ -n "$URL" ]] || die "no working tunnel after $TUNNEL_ATTEMPTS attempts (see $TUNNEL_LOG)"
   ok "new tunnel $URL"
 fi
 
@@ -188,4 +280,4 @@ notify "✅ MoneyMate restarted on $(hostname -s) at $(date '+%d-%m-%Y %H:%M'). 
   "all services healthy, webhook connected"
 
 printf '\n\033[1;32mMoneyMate is running.\033[0m  API http://127.0.0.1:%s  ·  public %s\n' "$HOST_PORT" "$URL"
-printf 'Stop with scripts/stop.sh  ·  logs: docker compose logs -f backend worker  ·  tunnel log: .run/cloudflared.log\n'
+printf 'Stop with scripts/stop.sh  ·  logs: docker compose logs -f backend worker  ·  tunnel log: .run/tunnel.log\n'
