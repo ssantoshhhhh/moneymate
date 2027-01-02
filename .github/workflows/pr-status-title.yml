@@ -1,0 +1,36 @@
+name: PR status title
+
+# Prefixes pull-request titles with ✅ when CI passed and ❌ when it failed, and
+# clears the mark when a new CI run starts.
+#
+# workflow_run runs the copy of this file on the default branch, with a token
+# of the base repository, even for PRs from forks. So it never checks out or
+# runs PR code: only the trusted script from the default branch.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [requested, completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+# Events for the same branch are applied in order; none is dropped.
+concurrency:
+  group: pr-status-title-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  title:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { run } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/pr-status-title.mjs`);
+            await run({ github, context, core });
