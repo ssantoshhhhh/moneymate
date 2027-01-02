@@ -36,6 +36,9 @@ const insensitive = (q: string) => ({ contains: q, mode: 'insensitive' as const 
 
 const userBrief = { select: { id: true, fullName: true, phoneNumber: true } } as const;
 
+/** `{ userId }` when the portal is scoped to one account, `{}` for all accounts. */
+const owned = (userId: string | undefined) => (userId ? { userId } : {});
+
 export interface TransactionFilter {
   page: number;
   user?: string | undefined;
@@ -92,12 +95,13 @@ export class AdminRepository {
 
   // ------------------------------------------------------------------ overview
 
-  async overview(today: Ymd, currency: string, now: Date = new Date()) {
+  async overview(today: Ymd, currency: string, userId?: string, now: Date = new Date()) {
     const monthStart = toDbDate(startOfMonth(today));
     const since30 = toDbDate(addDays(today, -29));
     const last24h = new Date(now.getTime() - 24 * 3600 * 1000);
     const last7d = new Date(now.getTime() - 7 * 24 * 3600 * 1000);
-    const live = { deletedAt: null };
+    const u = owned(userId);
+    const live = { deletedAt: null, ...u };
 
     const [
       users,
@@ -113,6 +117,7 @@ export class AdminRepository {
       failedReports,
       recentTransactions,
       recentMessages,
+      allTimeTx,
     ] = await Promise.all([
       this.db.user.count(),
       this.db.user.count({ where: { lastInboundAt: { gte: last7d } } }),
@@ -138,12 +143,12 @@ export class AdminRepository {
       }),
       this.db.whatsAppMessage.groupBy({
         by: ['direction'],
-        where: { createdAt: { gte: last24h } },
+        where: { ...u, createdAt: { gte: last24h } },
         _count: true,
       }),
-      this.db.whatsAppMessage.count({ where: { status: 'FAILED', createdAt: { gte: last24h } } }),
-      this.db.conversationState.count({ where: { expiresAt: { gt: now } } }),
-      this.db.generatedReport.count({ where: { status: 'FAILED', createdAt: { gte: last7d } } }),
+      this.db.whatsAppMessage.count({ where: { ...u, status: 'FAILED', createdAt: { gte: last24h } } }),
+      this.db.conversationState.count({ where: { ...u, expiresAt: { gt: now } } }),
+      this.db.generatedReport.count({ where: { ...u, status: 'FAILED', createdAt: { gte: last7d } } }),
       this.db.transaction.findMany({
         where: live,
         orderBy: { createdAt: 'desc' },
@@ -151,11 +156,12 @@ export class AdminRepository {
         include: { user: userBrief, category: { select: { name: true } } },
       }),
       this.db.whatsAppMessage.findMany({
-        where: { direction: 'INBOUND' },
+        where: { ...u, direction: 'INBOUND' },
         orderBy: { createdAt: 'desc' },
         take: 8,
         include: { user: userBrief },
       }),
+      this.db.transaction.count({ where: live }),
     ]);
 
     const categoryNames = await this.categoryNames(topCategories.map((c) => c.categoryId));
@@ -164,6 +170,7 @@ export class AdminRepository {
       activeUsers,
       newUsers,
       txCount,
+      allTimeTx,
       monthTotals: monthTotals.map((g) => ({
         type: g.type,
         currency: g.currency,
@@ -197,6 +204,55 @@ export class AdminRepository {
       select: { id: true, name: true },
     });
     return new Map(rows.map((r) => [r.id, r.name]));
+  }
+
+  // ------------------------------------------------------------------ account picker
+
+  /** The account the portal is scoped to, or null when it no longer exists. */
+  scopeUser(id: string) {
+    return this.db.user.findUnique({
+      where: { id },
+      select: { id: true, fullName: true, phoneNumber: true, currency: true, timezone: true },
+    });
+  }
+
+  /** Every account with the numbers shown on its picker card. */
+  async accountCards(today: Ymd, q?: string) {
+    const monthStart = toDbDate(startOfMonth(today));
+    const where: Prisma.UserWhereInput = q
+      ? { OR: [{ fullName: insensitive(q) }, { phoneNumber: { contains: q } }, { waId: { contains: q } }] }
+      : {};
+    const [rows, month] = await Promise.all([
+      this.db.user.findMany({
+        where,
+        orderBy: [{ lastInboundAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
+        take: 500,
+        select: {
+          id: true,
+          fullName: true,
+          phoneNumber: true,
+          status: true,
+          currency: true,
+          lastInboundAt: true,
+          createdAt: true,
+          _count: { select: { transactions: true, messages: true } },
+        },
+      }),
+      this.db.transaction.groupBy({
+        by: ['userId', 'type', 'currency'],
+        where: { deletedAt: null, transactionDate: { gte: monthStart }, type: { in: ['INCOME', 'EXPENSE'] } },
+        _sum: { amount: true },
+      }),
+    ]);
+    const sum = (userId: string, type: string, currency: string) =>
+      month
+        .find((m) => m.userId === userId && m.type === type && m.currency === currency)
+        ?._sum.amount?.toString() ?? '0';
+    return rows.map((r) => ({
+      ...r,
+      monthIncome: sum(r.id, 'INCOME', r.currency),
+      monthExpense: sum(r.id, 'EXPENSE', r.currency),
+    }));
   }
 
   // ------------------------------------------------------------------ users
@@ -279,9 +335,9 @@ export class AdminRepository {
     });
   }
 
-  categoryOptions() {
+  categoryOptions(userId?: string) {
     return this.db.category.findMany({
-      where: { isArchived: false },
+      where: { isArchived: false, ...(userId ? { OR: [{ userId: null }, { userId }] } : {}) },
       select: { id: true, name: true, kind: true, userId: true },
       orderBy: [{ kind: 'asc' }, { name: 'asc' }],
       take: 1000,
@@ -374,29 +430,32 @@ export class AdminRepository {
 
   // ------------------------------------------------------------------ other tables
 
-  async accounts(page: number) {
+  async accounts(page: number, userId?: string) {
+    const where = owned(userId);
     const [rows, total] = await Promise.all([
       this.db.account.findMany({
+        where,
         orderBy: [{ createdAt: 'desc' }],
         skip: skip(page),
         take: PAGE_SIZE,
         include: { user: userBrief, _count: { select: { transactions: true } } },
       }),
-      this.db.account.count(),
+      this.db.account.count({ where }),
     ]);
     return paged(rows, total, page);
   }
 
-  async categories() {
+  async categories(userId?: string) {
     const [rows, usage] = await Promise.all([
       this.db.category.findMany({
+        where: userId ? { OR: [{ userId: null }, { userId }] } : {},
         orderBy: [{ isSystem: 'desc' }, { kind: 'asc' }, { name: 'asc' }],
         include: { user: userBrief },
         take: 1000,
       }),
       this.db.transaction.groupBy({
         by: ['categoryId'],
-        where: { deletedAt: null },
+        where: { deletedAt: null, ...owned(userId) },
         _count: true,
       }),
     ]);
@@ -404,67 +463,77 @@ export class AdminRepository {
     return rows.map((r) => ({ ...r, used: counts.get(r.id) ?? 0 }));
   }
 
-  async budgets(page: number) {
+  async budgets(page: number, userId?: string) {
+    const where = owned(userId);
     const [rows, total] = await Promise.all([
       this.db.budget.findMany({
+        where,
         orderBy: [{ effectiveTo: { sort: 'desc', nulls: 'first' } }, { effectiveFrom: 'desc' }],
         skip: skip(page),
         take: PAGE_SIZE,
         include: { user: userBrief, category: { select: { name: true } } },
       }),
-      this.db.budget.count(),
+      this.db.budget.count({ where }),
     ]);
     return paged(rows, total, page);
   }
 
-  async recurring(page: number) {
+  async recurring(page: number, userId?: string) {
+    const where = owned(userId);
     const [rows, total] = await Promise.all([
       this.db.recurringTransaction.findMany({
+        where,
         orderBy: [{ status: 'asc' }, { nextRunDate: { sort: 'asc', nulls: 'last' } }],
         skip: skip(page),
         take: PAGE_SIZE,
         include: { user: userBrief, category: { select: { name: true } } },
       }),
-      this.db.recurringTransaction.count(),
+      this.db.recurringTransaction.count({ where }),
     ]);
     return paged(rows, total, page);
   }
 
-  async goals(page: number) {
+  async goals(page: number, userId?: string) {
+    const where = owned(userId);
     const [rows, total] = await Promise.all([
       this.db.savingsGoal.findMany({
+        where,
         orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
         skip: skip(page),
         take: PAGE_SIZE,
         include: { user: userBrief, _count: { select: { contributions: true } } },
       }),
-      this.db.savingsGoal.count(),
+      this.db.savingsGoal.count({ where }),
     ]);
     return paged(rows, total, page);
   }
 
-  async reports(page: number) {
+  async reports(page: number, userId?: string) {
+    const where = owned(userId);
     const [rows, total] = await Promise.all([
       this.db.generatedReport.findMany({
+        where,
         orderBy: { createdAt: 'desc' },
         skip: skip(page),
         take: PAGE_SIZE,
         include: { user: userBrief },
       }),
-      this.db.generatedReport.count(),
+      this.db.generatedReport.count({ where }),
     ]);
     return paged(rows, total, page);
   }
 
-  async notifications(page: number) {
+  async notifications(page: number, userId?: string) {
+    const where = owned(userId);
     const [rows, total] = await Promise.all([
       this.db.notificationLog.findMany({
+        where,
         orderBy: { createdAt: 'desc' },
         skip: skip(page),
         take: PAGE_SIZE,
         include: { user: userBrief },
       }),
-      this.db.notificationLog.count(),
+      this.db.notificationLog.count({ where }),
     ]);
     return paged(rows, total, page);
   }
@@ -488,8 +557,9 @@ export class AdminRepository {
     return paged(rows, total, f.page);
   }
 
-  async auditEntityTypes(): Promise<string[]> {
+  async auditEntityTypes(userId?: string): Promise<string[]> {
     const rows = await this.db.auditLog.findMany({
+      where: owned(userId),
       distinct: ['entityType'],
       select: { entityType: true },
       orderBy: { entityType: 'asc' },
@@ -497,15 +567,17 @@ export class AdminRepository {
     return rows.map((r) => r.entityType);
   }
 
-  conversations() {
+  conversations(userId?: string) {
     return this.db.conversationState.findMany({
+      where: owned(userId),
       orderBy: { updatedAt: 'desc' },
       take: 200,
       include: { user: userBrief },
     });
   }
 
-  async tableCounts() {
+  async tableCounts(userId?: string) {
+    const where = owned(userId);
     const [
       users,
       transactions,
@@ -520,16 +592,16 @@ export class AdminRepository {
       audit,
     ] = await Promise.all([
       this.db.user.count(),
-      this.db.transaction.count(),
-      this.db.whatsAppMessage.count(),
-      this.db.account.count(),
-      this.db.category.count(),
-      this.db.budget.count(),
-      this.db.recurringTransaction.count(),
-      this.db.savingsGoal.count(),
-      this.db.generatedReport.count(),
-      this.db.notificationLog.count(),
-      this.db.auditLog.count(),
+      this.db.transaction.count({ where }),
+      this.db.whatsAppMessage.count({ where }),
+      this.db.account.count({ where }),
+      this.db.category.count({ where: userId ? { OR: [{ userId: null }, { userId }] } : {} }),
+      this.db.budget.count({ where }),
+      this.db.recurringTransaction.count({ where }),
+      this.db.savingsGoal.count({ where }),
+      this.db.generatedReport.count({ where }),
+      this.db.notificationLog.count({ where }),
+      this.db.auditLog.count({ where }),
     ]);
     return {
       users,
@@ -548,6 +620,8 @@ export class AdminRepository {
 }
 
 export type Overview = Awaited<ReturnType<AdminRepository['overview']>>;
+export type AccountCard = Awaited<ReturnType<AdminRepository['accountCards']>>[number];
+export type ScopedUser = NonNullable<Awaited<ReturnType<AdminRepository['scopeUser']>>>;
 export type UserDetail = NonNullable<Awaited<ReturnType<AdminRepository['user']>>>;
 export type TransactionPage = Awaited<ReturnType<AdminRepository['transactions']>>;
 export type TransactionRow = TransactionPage['rows'][number];

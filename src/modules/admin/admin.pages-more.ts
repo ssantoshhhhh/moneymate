@@ -2,6 +2,7 @@ import type { ReadinessReport } from '../health/health.service.js';
 import {
   ago,
   amountCell,
+  initials,
   badge,
   card,
   fmtDay,
@@ -16,19 +17,29 @@ import {
   userLink,
   widthClass,
 } from './admin.components.js';
-import type { AdminRepository } from './admin.repository.js';
-import { enumOptions, field, filterBar, schedule, select, type PageEnv } from './admin.pages.js';
+import type { AccountCard, AdminRepository } from './admin.repository.js';
+import {
+  enumOptions,
+  field,
+  filterBar,
+  schedule,
+  select,
+  textInput,
+  userCell,
+  userCol,
+  type PageEnv,
+} from './admin.pages.js';
 import { html, type SafeHtml } from './html.js';
 
 type R<K extends keyof AdminRepository> = Awaited<ReturnType<AdminRepository[K]>>;
 
-export function accountsPage(p: R<'accounts'>): SafeHtml {
-  return html`${pageHead('Accounts', 'Cash, bank, card and wallet accounts across all users')}
+export function accountsPage(p: R<'accounts'>, env: PageEnv): SafeHtml {
+  return html`${pageHead('Money accounts', env.account ? 'Cash, bank, card and wallet accounts' : 'Cash, bank, card and wallet accounts across all users')}
     <section class="card">
       ${table(
         [
           'Account',
-          'User',
+          ...userCol(env),
           'Type',
           ['Opening balance', 'num'],
           'Opening date',
@@ -39,7 +50,7 @@ export function accountsPage(p: R<'accounts'>): SafeHtml {
           (a) =>
             html`<tr>
               <td><b>${a.name}</b></td>
-              <td>${userLink(a.user)}</td>
+              ${userCell(env, a.user)}
               <td>${label(a.type)}</td>
               <td class="num">
                 ${a.openingBalance ? fmtMoney(a.openingBalance, a.currency) : html`<span class="muted">unknown</span>`}
@@ -57,18 +68,20 @@ export function accountsPage(p: R<'accounts'>): SafeHtml {
     </section>`;
 }
 
-export function categoriesPage(rows: R<'categories'>): SafeHtml {
+export function categoriesPage(rows: R<'categories'>, env: PageEnv): SafeHtml {
   const max = Math.max(1, ...rows.map((r) => r.used));
   return html`${pageHead('Categories', `${rows.filter((r) => r.isSystem).length} system · ${rows.filter((r) => !r.isSystem).length} custom`)}
     <section class="card">
       ${table(
-        ['Name', 'Kind', 'Owner', 'Usage', ['Transactions', 'num'], 'Flags'],
+        ['Name', 'Kind', env.account ? 'Type' : 'Owner', 'Usage', ['Transactions', 'num'], 'Flags'],
         rows.map(
           (c) =>
             html`<tr>
               <td><b>${c.name}</b></td>
               <td>${badge(c.kind, c.kind === 'INCOME' ? 'green' : 'red')}</td>
-              <td>${c.isSystem ? html`<span class="muted">System</span>` : userLink(c.user)}</td>
+              <td>
+                ${c.isSystem ? html`<span class="muted">System</span>` : env.account ? badge('Custom', 'indigo') : userLink(c.user)}
+              </td>
               <td class="col-bar">
                 <div class="hbar-track"><div class="hbar-fill ${widthClass(c.used, max)}"></div></div>
               </td>
@@ -80,15 +93,15 @@ export function categoriesPage(rows: R<'categories'>): SafeHtml {
     </section>`;
 }
 
-export function budgetsPage(p: R<'budgets'>): SafeHtml {
+export function budgetsPage(p: R<'budgets'>, env: PageEnv): SafeHtml {
   return html`${pageHead('Budgets', 'Effective-dated monthly budgets; closed rows are history')}
     <section class="card">
       ${table(
-        ['User', 'Category', 'Period', ['Amount', 'num'], 'From', 'To', 'State'],
+        [...userCol(env), 'Category', 'Period', ['Amount', 'num'], 'From', 'To', 'State'],
         p.rows.map(
           (b) =>
             html`<tr>
-              <td>${userLink(b.user)}</td>
+              ${userCell(env, b.user)}
               <td>${b.category?.name ?? html`<b>Overall</b>`}</td>
               <td>${label(b.period)}</td>
               <td class="num">${fmtMoney(b.amount, b.currency)}</td>
@@ -103,13 +116,13 @@ export function budgetsPage(p: R<'budgets'>): SafeHtml {
     </section>`;
 }
 
-export function recurringPage(p: R<'recurring'>): SafeHtml {
+export function recurringPage(p: R<'recurring'>, env: PageEnv): SafeHtml {
   return html`${pageHead('Recurring transactions', 'Schedules only - occurrences appear as transactions with source Recurring')}
     <section class="card">
       ${table(
         [
           'Description',
-          'User',
+          ...userCol(env),
           'Category',
           'Schedule',
           'Mode',
@@ -124,7 +137,7 @@ export function recurringPage(p: R<'recurring'>): SafeHtml {
               <td>
                 <b>${r.description}</b>${r.merchant ? html`<div class="muted">${r.merchant}</div>` : ''}
               </td>
-              <td>${userLink(r.user)}</td>
+              ${userCell(env, r.user)}
               <td>${r.category?.name ?? '—'}</td>
               <td>
                 ${schedule(r.frequency, r.interval)}
@@ -145,13 +158,13 @@ export function recurringPage(p: R<'recurring'>): SafeHtml {
     </section>`;
 }
 
-export function goalsPage(p: R<'goals'>): SafeHtml {
+export function goalsPage(p: R<'goals'>, env: PageEnv): SafeHtml {
   return html`${pageHead('Savings goals')}
     <section class="card">
       ${table(
         [
           'Goal',
-          'User',
+          ...userCol(env),
           'Status',
           'Progress',
           ['Saved', 'num'],
@@ -166,7 +179,7 @@ export function goalsPage(p: R<'goals'>): SafeHtml {
               : 0;
           return html`<tr>
             <td><b>${g.name}</b></td>
-            <td>${userLink(g.user)}</td>
+            ${userCell(env, g.user)}
             <td>${badge(g.status)}</td>
             <td class="col-bar">
               <div class="hbar-track"><div class="hbar-fill ${widthClass(pct, 100)}"></div></div>
@@ -188,12 +201,12 @@ export function reportsPage(p: R<'reports'>, env: PageEnv): SafeHtml {
   return html`${pageHead('Generated reports', 'Excel / PDF reports sent over WhatsApp')}
     <section class="card">
       ${table(
-        ['Created', 'User', 'Report', 'Range', 'Status', ['Size', 'num'], 'Expires'],
+        ['Created', ...userCol(env), 'Report', 'Range', 'Status', ['Size', 'num'], 'Expires'],
         p.rows.map(
           (r) =>
             html`<tr>
               <td class="nowrap">${fmtTime(r.createdAt, env.timezone)}</td>
-              <td>${userLink(r.user)}</td>
+              ${userCell(env, r.user)}
               <td>
                 ${label(r.type)} ·
                 ${r.format}${r.scope !== 'FULL' ? html` <span class="muted">(${label(r.scope)})</span>` : ''}
@@ -217,12 +230,12 @@ export function notificationsPage(p: R<'notifications'>, env: PageEnv): SafeHtml
   return html`${pageHead('Notifications', 'Scheduled summaries, budget alerts, reminders and milestones')}
     <section class="card">
       ${table(
-        ['Created', 'User', 'Type', 'Status', 'Sent', 'Dedupe key', 'Error'],
+        ['Created', ...userCol(env), 'Type', 'Status', 'Sent', 'Dedupe key', 'Error'],
         p.rows.map(
           (n) =>
             html`<tr>
               <td class="nowrap">${fmtTime(n.createdAt, env.timezone)}</td>
-              <td>${userLink(n.user)}</td>
+              ${userCell(env, n.user)}
               <td>${label(n.type)}</td>
               <td>${badge(n.status)}</td>
               <td class="nowrap">${fmtTime(n.sentAt, env.timezone)}</td>
@@ -240,11 +253,11 @@ export function conversationsPage(rows: R<'conversations'>, env: PageEnv, now: D
   return html`${pageHead('Conversation states', 'Pending confirmations and clarifications (one per user)')}
     <section class="card">
       ${table(
-        ['User', 'Kind', 'Intent', 'Updated', 'Expires', 'Payload'],
+        [...userCol(env), 'Kind', 'Intent', 'Updated', 'Expires', 'Payload'],
         rows.map(
           (s) =>
             html`<tr>
-              <td>${userLink(s.user)}</td>
+              ${userCell(env, s.user)}
               <td>${badge(s.kind, 'amber')}</td>
               <td class="mono">${s.intent}</td>
               <td class="nowrap">${fmtTime(s.updatedAt, env.timezone)}</td>
@@ -292,15 +305,15 @@ export function auditPage(
             ),
           ),
         ],
-        f.user ? html`<input type="hidden" name="user" value="${f.user}" />` : undefined,
+        f.user && !env.account ? html`<input type="hidden" name="user" value="${f.user}" />` : undefined,
       )}
       ${table(
-        ['When', 'User', 'Actor', 'Action', 'Entity', 'Before', 'After'],
+        ['When', ...userCol(env), 'Actor', 'Action', 'Entity', 'Before', 'After'],
         p.rows.map(
           (a) =>
             html`<tr>
               <td class="nowrap">${fmtTime(a.createdAt, env.timezone)}</td>
-              <td>${userLink(a.user)}</td>
+              ${userCell(env, a.user)}
               <td>${label(a.actor)}</td>
               <td>${badge(a.action)}</td>
               <td>
@@ -331,7 +344,7 @@ export function auditPage(
         ),
         'No audit entries match.',
       )}
-      ${pager(p, f, '/audit')}
+      ${pager(p, { ...f, user: env.account ? undefined : f.user }, '/audit')}
     </section>`;
 }
 
@@ -461,4 +474,67 @@ export function loginPage(opts: { error?: string; next: string; cssHref: string 
         </div>
       </body>
     </html>`.value;
+}
+
+// ---------------------------------------------------------------- account picker
+
+export function accountPickerPage(
+  cards: AccountCard[],
+  f: { q?: string | undefined },
+  current: { kind: 'user'; id: string } | { kind: 'all' } | null,
+  env: PageEnv,
+): SafeHtml {
+  const selected = (id: string) => current?.kind === 'user' && current.id === id;
+  return html`${pageHead(
+      'Select an account',
+      `${cards.length.toLocaleString('en-IN')} WhatsApp account(s) · everything in the portal is shown for the account you pick`,
+    )}
+    <section class="card">
+      <form class="filters" method="get" action="/select">
+        ${field('Search', 'q', textInput('q', f.q, 'Name or phone number'))}
+        <div class="field">
+          <label>&nbsp;</label><button class="btn primary" type="submit">Search</button>
+        </div>
+        ${f.q ? html`<div class="field"><label>&nbsp;</label><a class="btn ghost" href="/select">Clear</a></div>` : ''}
+      </form>
+    </section>
+    <div class="account-grid">
+      ${cards.map(
+        (a) =>
+          html`<a class="account-card ${selected(a.id) ? 'selected' : ''}" href="/select/${a.id}">
+            <div class="top">
+              <span class="avatar lg">${initials(a.fullName, a.phoneNumber)}</span>
+              <span class="who"><b>${a.fullName || a.phoneNumber}</b><small>${a.phoneNumber}</small></span>
+              ${badge(a.status)}
+            </div>
+            <div class="stats">
+              <div><b class="amount-in">${fmtMoney(a.monthIncome, a.currency)}</b>in this month</div>
+              <div><b class="amount-out">${fmtMoney(a.monthExpense, a.currency)}</b>spent this month</div>
+              <div><b>${a._count.transactions.toLocaleString('en-IN')}</b>transactions</div>
+            </div>
+            <div class="foot">
+              <span
+                >Last active ${ago(a.lastInboundAt)} · joined
+                ${fmtTime(a.createdAt, env.timezone).slice(0, 10)}</span
+              >
+              <span class="open">${selected(a.id) ? 'Viewing' : 'Open →'}</span>
+            </div>
+          </a>`,
+      )}
+      ${
+        f.q
+          ? ''
+          : html`<a class="account-card all ${current?.kind === 'all' ? 'selected' : ''}" href="/select/all">
+              <div class="top">
+                <span class="avatar lg all">∑</span>
+                <span class="who"><b>All accounts combined</b><small>Every user's data together</small></span>
+              </div>
+              <div class="foot">
+                <span>Totals across all accounts</span>
+                <span class="open">${current?.kind === 'all' ? 'Viewing' : 'Open →'}</span>
+              </div>
+            </a>`
+      }
+    </div>
+    ${cards.length === 0 ? html`<div class="card empty">No accounts match.</div>` : ''}`;
 }

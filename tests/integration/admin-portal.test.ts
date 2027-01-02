@@ -10,12 +10,16 @@ import { silentLogger } from '../helpers/test-logger.js';
 
 const PASSWORD = 'integration-admin-pass';
 
-/** Every admin page renders real data, escapes user input and never needs a write. */
+/**
+ * The portal is scoped to one selected account: every page shows that
+ * account's data only. It escapes user input and never writes.
+ */
 describe.skipIf(!hasDbAndRedis)('admin portal', () => {
   let h: Harness;
   let app: Express;
-  let cookie: string;
-  let user: UserRecord;
+  let session: string;
+  let alice: UserRecord;
+  let bob: UserRecord;
 
   beforeAll(async () => {
     h = await createHarness();
@@ -33,78 +37,98 @@ describe.skipIf(!hasDbAndRedis)('admin portal', () => {
       config: [['AI_PROVIDER', 'mock']],
     });
     const login = await request(app).post('/login').type('form').send({ password: PASSWORD });
-    cookie = String(login.headers['set-cookie']).split(';')[0]!;
+    session = String(login.headers['set-cookie']).split(';')[0]!;
 
-    user = await h.newUser({ name: '<img src=x onerror=alert(1)> Admin' });
-    await h.say(user, 'Spent 240 on biryani');
-    await h.say(user, 'Received 15000 as salary');
-    await h.say(user, 'Set budget 5000 for food');
+    alice = await h.newUser({ name: '<img src=x onerror=alert(1)> Alice' });
+    await h.say(alice, 'Spent 240 on biryani');
+    await h.say(alice, 'Received 15000 as salary');
+    await h.say(alice, 'Set budget 5000 for food');
+
+    bob = await h.newUser({ name: 'Bob Portal' });
+    await h.say(bob, 'Spent 7777 on petrol');
   });
   afterAll(async () => {
     await h?.close();
   });
 
-  const get = (path: string) => request(app).get(path).set('Cookie', cookie);
+  /** Picks an account and returns the cookies of that browser session. */
+  async function selectAccount(id: string): Promise<string> {
+    const res = await request(app).get(`/select/${id}`).set('Cookie', session);
+    expect(res.status).toBe(303);
+    expect(res.headers.location).toBe('/');
+    const account = String(res.headers['set-cookie']).split(';')[0]!;
+    expect(account).toBe(`mm_account=${id}`);
+    return `${session}; ${account}`;
+  }
+  const get = (path: string, cookies: string) => request(app).get(path).set('Cookie', cookies);
 
-  it('renders the dashboard with this month and the latest activity', async () => {
-    const res = await get('/');
-    expect(res.status).toBe(200);
-    expect(res.text).toContain('Income vs expenses');
-    expect(res.text).toContain('Top expense categories');
-    expect(res.text).toContain('Latest transactions');
-    expect(res.text).toContain('<svg');
-    // Other test files share the database in parallel, so the dashboard's
-    // "latest 8" list is not guaranteed to include this user's rows.
-    expect(res.text).toMatch(/href="\/transactions\/[0-9a-f-]{36}"/);
-  });
-
-  it('escapes user-controlled text everywhere', async () => {
-    for (const path of ['/', '/users', `/users/${user.id}`, `/transactions?user=${user.id}`, '/messages']) {
-      const res = await get(path);
-      expect(res.status, path).toBe(200);
-      expect(res.text, path).not.toContain('<img src=x');
+  it('asks for an account before showing any data', async () => {
+    for (const path of ['/', '/transactions', '/messages', '/budgets', '/audit']) {
+      const res = await get(path, session);
+      expect(res.status, path).toBe(303);
+      expect(res.headers.location, path).toBe('/select');
     }
-    expect((await get('/users')).text).toContain('&lt;img src=x onerror=alert(1)&gt; Admin');
+    const picker = await get('/select', session);
+    expect(picker.status).toBe(200);
+    expect(picker.text).toContain('Select an account');
+    expect(picker.text).toContain(`href="/select/${alice.id}"`);
+    expect(picker.text).toContain(`href="/select/${bob.id}"`);
+    expect(picker.text).toContain('All accounts combined');
+    expect(picker.text).not.toContain('<img src=x');
+
+    const search = await get('/select?q=Bob%20Portal', session);
+    expect(search.text).toContain(`href="/select/${bob.id}"`);
+    expect(search.text).not.toContain(`href="/select/${alice.id}"`);
   });
 
-  it('shows a user with totals, budgets and recent transactions', async () => {
-    const res = await get(`/users/${user.id}`);
-    expect(res.text).toContain('₹15,000');
-    expect(res.text).toContain('₹5,000');
-    expect(res.text).toContain('Active budgets');
-    expect((await get('/users/00000000-0000-0000-0000-000000000000')).status).toBe(404);
-    expect((await get('/users/not-a-uuid')).status).toBe(404);
-  });
+  it('shows only the selected account everywhere', async () => {
+    const asAlice = await selectAccount(alice.id);
 
-  it('filters transactions, opens one and exports CSV', async () => {
-    const list = await get(`/transactions?user=${user.id}&type=EXPENSE`);
-    expect(list.text).toContain('1 matching');
-    expect(list.text).toContain('₹240');
-    expect(list.text).not.toContain('₹15,000');
-    const id = /href="\/transactions\/([0-9a-f-]{36})"/.exec(list.text)?.[1];
-    expect(id).toBeDefined();
+    const dash = await get('/', asAlice);
+    expect(dash.status).toBe(200);
+    expect(dash.text).toContain('₹15,000');
+    expect(dash.text).toContain('Income vs expenses');
+    expect(dash.text).not.toContain('7,777');
 
-    const detail = await get(`/transactions/${id}`);
-    expect(detail.status).toBe(200);
-    expect(detail.text).toContain('Spent 240 on biryani');
-    expect(detail.text).toContain('Audit trail');
+    const tx = await get('/transactions', asAlice);
+    expect(tx.text).toContain('₹240');
+    expect(tx.text).not.toContain('₹7,777');
+    expect(tx.text).not.toContain('name="user"'); // no user filter inside one account
 
-    const csv = await get(`/transactions.csv?user=${user.id}`);
+    // The URL cannot widen the scope to another account.
+    const sneaky = await get(`/transactions?user=${bob.id}`, asAlice);
+    expect(sneaky.text).not.toContain('₹7,777');
+    expect(sneaky.text).toContain('₹240');
+
+    const profile = await get('/profile', asAlice);
+    expect(profile.status).toBe(200);
+    expect(profile.text).toContain('₹5,000');
+    expect(profile.text).toContain('Active budgets');
+    expect((await get('/users', asAlice)).headers.location).toBe('/profile');
+
+    const csv = await get('/transactions.csv', asAlice);
     expect(csv.headers['content-type']).toContain('text/csv');
-    expect(csv.headers['content-disposition']).toContain('attachment');
-    const lines = csv.text.trim().split('\r\n');
-    expect(lines[0]).toContain('id,date,user,phone,type');
-    expect(lines).toHaveLength(3);
     expect(csv.text).toContain('240.00');
+    expect(csv.text).not.toContain('7777.00');
   });
 
-  it('ignores invalid filter values instead of failing', async () => {
-    const res = await get('/transactions?type=NOPE&user=zzz&from=2027-13-45&page=-3');
-    expect(res.status).toBe(200);
+  it("hides another account's transaction detail", async () => {
+    const asBob = await selectAccount(bob.id);
+    const bobList = await get('/transactions', asBob);
+    const bobTx = /href="\/transactions\/([0-9a-f-]{36})"/.exec(bobList.text)?.[1];
+    expect(bobTx).toBeDefined();
+    expect((await get(`/transactions/${bobTx}`, asBob)).status).toBe(200);
+
+    const asAlice = await selectAccount(alice.id);
+    expect((await get(`/transactions/${bobTx}`, asAlice)).status).toBe(404);
   });
 
-  it('renders every other section', async () => {
+  it('renders every section for one account and escapes its name', async () => {
+    const asAlice = await selectAccount(alice.id);
     for (const path of [
+      '/',
+      '/profile',
+      '/transactions?type=EXPENSE',
       '/messages?direction=INBOUND',
       '/accounts',
       '/categories',
@@ -114,14 +138,36 @@ describe.skipIf(!hasDbAndRedis)('admin portal', () => {
       '/reports',
       '/notifications',
       '/conversations',
-      `/audit?user=${user.id}`,
+      '/audit',
       '/system',
     ]) {
-      const res = await get(path);
+      const res = await get(path, asAlice);
       expect(res.status, path).toBe(200);
-      expect(res.text, path).toContain('MoneyMate');
+      expect(res.text, path).not.toContain('<img src=x');
+      expect(res.text, path).toContain('&lt;img src=x onerror=alert(1)&gt; Alice'); // sidebar account box
     }
-    expect((await get('/system')).text).toContain('whatsapp-inbound');
-    expect((await get('/nowhere')).status).toBe(404);
+    const budgets = await get('/budgets', asAlice);
+    expect(budgets.text).not.toContain('<th>User</th>');
+  });
+
+  it('offers a combined view of all accounts', async () => {
+    const res = await request(app).get('/select/all').set('Cookie', session);
+    const all = `${session}; ${String(res.headers['set-cookie']).split(';')[0]}`;
+    const tx = await get('/transactions', all);
+    expect(tx.text).toContain('<th>User</th>');
+    expect(tx.text).toContain('All accounts');
+    const users = await get('/users', all);
+    expect(users.status).toBe(200);
+    expect(users.text).toContain(`href="/select/${bob.id}"`);
+  });
+
+  it('ignores invalid filters and unknown accounts', async () => {
+    const asAlice = await selectAccount(alice.id);
+    expect((await get('/transactions?type=NOPE&from=2027-13-45&page=-3', asAlice)).status).toBe(200);
+    const unknown = await get('/select/00000000-0000-0000-0000-000000000000', session);
+    expect(unknown.headers.location).toBe('/select');
+    const stale = await get('/', `${session}; mm_account=00000000-0000-0000-0000-000000000000`);
+    expect(stale.headers.location).toBe('/select');
+    expect((await get('/nowhere', asAlice)).status).toBe(404);
   });
 });

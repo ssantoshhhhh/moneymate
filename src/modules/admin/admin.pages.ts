@@ -19,6 +19,7 @@ import {
   widthClass,
 } from './admin.components.js';
 import type {
+  ScopedUser,
   MessagePage,
   Overview,
   Page,
@@ -34,6 +35,16 @@ export interface PageEnv {
   today: Ymd;
   timezone: string;
   currency: string;
+  /** The selected account, or null for the combined all-accounts view. */
+  account: ScopedUser | null;
+}
+
+/** Column header and cell for the owning user - only in the all-accounts view. */
+export function userCol(env: PageEnv): string[] {
+  return env.account ? [] : ['User'];
+}
+export function userCell(env: PageEnv, u: Parameters<typeof userLink>[0]): SafeHtml | '' {
+  return env.account ? '' : html`<td>${userLink(u)}</td>`;
 }
 
 type Option = { value: string; label: string };
@@ -115,10 +126,19 @@ export function dashboardPage(o: Overview, env: PageEnv): SafeHtml {
   if (o.failedReports > 0)
     alerts.push(html`<a href="/reports">${o.failedReports} failed report(s) in 7 days</a>`);
 
-  return html` ${pageHead('Dashboard', `All users · ${formatDate(env.today)} · amounts in ${c}`)}
+  const who = env.account ? env.account.fullName || env.account.phoneNumber : 'All accounts';
+  return html` ${pageHead('Dashboard', `${who} · ${formatDate(env.today)} · amounts in ${c}`)}
     ${alerts.length ? html`<div class="alert-bar" role="status">⚠️ ${alerts.map((a, i) => html`${i ? ' · ' : ''}${a}`)}</div>` : ''}
     <div class="grid kpis">
-      ${kpi('Users', o.users.toLocaleString('en-IN'), `${o.activeUsers} active in 7 days · ${o.newUsers} new this month`)}
+      ${
+        env.account
+          ? kpi('Transactions, all time', o.allTimeTx.toLocaleString('en-IN'))
+          : kpi(
+              'Users',
+              o.users.toLocaleString('en-IN'),
+              `${o.activeUsers} active in 7 days · ${o.newUsers} new this month`,
+            )
+      }
       ${kpi('Income this month', fmtMoney(income, c), undefined, 'green')}
       ${kpi('Expenses this month', fmtMoney(expense, c), undefined, 'red')}
       ${kpi('Net this month', fmtMoney(net, c), otherCurrencies.length ? `Also: ${otherCurrencies.join(', ')}` : undefined, net.isNegative() ? 'red' : 'green')}
@@ -156,7 +176,7 @@ export function dashboardPage(o: Overview, env: PageEnv): SafeHtml {
       ${card(
         'Latest transactions',
         table(
-          ['When', 'User', 'Category', ['Amount', 'num']],
+          ['When', ...userCol(env), 'Category', ['Amount', 'num']],
           o.recentTransactions.map(
             (t) =>
               html`<tr>
@@ -164,7 +184,7 @@ export function dashboardPage(o: Overview, env: PageEnv): SafeHtml {
                   <a href="/transactions/${t.id}">${fmtDay(t.transactionDate)}</a>
                   <div class="muted">${ago(t.createdAt)}</div>
                 </td>
-                <td>${userLink(t.user)}</td>
+                ${userCell(env, t.user)}
                 <td>
                   ${t.category?.name ?? html`<span class="muted">${label(t.type)}</span>`}
                   <div class="muted clip">${t.description ?? ''}</div>
@@ -179,12 +199,12 @@ export function dashboardPage(o: Overview, env: PageEnv): SafeHtml {
       ${card(
         'Latest inbound messages',
         table(
-          ['When', 'From', 'Message', 'Status'],
+          ['When', ...(env.account ? [] : ['From']), 'Message', 'Status'],
           o.recentMessages.map(
             (m) =>
               html`<tr>
                 <td class="nowrap">${ago(m.createdAt)}</td>
-                <td>${m.user ? userLink(m.user) : html`<span class="mono">${m.peerWaId}</span>`}</td>
+                ${env.account ? '' : html`<td>${m.user ? userLink(m.user) : html`<span class="mono">${m.peerWaId}</span>`}</td>`}
                 <td>
                   <div class="clip">
                     ${m.textContent ?? html`<span class="muted">${label(m.type)}</span>`}
@@ -407,9 +427,10 @@ export function userPage(d: UserDetail, env: PageEnv): SafeHtml {
       u.fullName || u.phoneNumber,
       `${u.phoneNumber} · joined ${fmtTime(u.createdAt, env.timezone)}`,
       html`<div>
-        <a class="btn" href="/transactions${qs({ user: u.id })}">Transactions</a>
-        <a class="btn" href="/messages${qs({ user: u.id })}">Messages</a>
-        <a class="btn" href="/audit${qs({ user: u.id })}">Audit</a>
+        <a class="btn" href="/transactions">Transactions</a>
+        <a class="btn" href="/messages">Messages</a>
+        <a class="btn" href="/audit">Audit</a>
+        <a class="btn" href="/transactions.csv">⬇ Export CSV</a>
       </div>`,
     )}
     <div class="grid kpis">
@@ -421,7 +442,7 @@ export function userPage(d: UserDetail, env: PageEnv): SafeHtml {
     <div class="grid two">
       ${card('Recent transactions', transactionsTable(d.transactions, { showUser: false }), {
         flush: true,
-        sub: html`<a href="/transactions${qs({ user: u.id })}">View all →</a>`,
+        sub: html`<a href="/transactions">View all →</a>`,
       })}
       ${userProfile(u, env)}
     </div>
@@ -435,7 +456,7 @@ export function userPage(d: UserDetail, env: PageEnv): SafeHtml {
       ),
       {
         flush: true,
-        sub: html`<a href="/messages${qs({ user: u.id })}">View all →</a>`,
+        sub: html`<a href="/messages">View all →</a>`,
       },
     )}
     ${
@@ -494,6 +515,22 @@ export function transactionsTable(rows: TransactionRowLike[], opts: { showUser: 
   );
 }
 
+function userFilter(users: TransactionPageOptions['users'], current: string | undefined): SafeHtml {
+  return field(
+    'User',
+    'user',
+    select(
+      'user',
+      users.map((u) => ({
+        value: u.id,
+        label: u.fullName ? `${u.fullName} (${u.phoneNumber})` : u.phoneNumber,
+      })),
+      current,
+      'All users',
+    ),
+  );
+}
+
 export interface TransactionPageOptions {
   users: { id: string; fullName: string | null; phoneNumber: string }[];
   categories: { id: string; name: string; kind: string; userId: string | null }[];
@@ -503,8 +540,13 @@ export function transactionsPage(
   p: TransactionPage,
   f: TransactionFilter,
   opts: TransactionPageOptions,
+  env: PageEnv,
 ): SafeHtml {
-  const params = { ...f, page: undefined } as Record<string, string | undefined>;
+  // The account filter comes from the selected account, never from the URL.
+  const params = { ...f, page: undefined, user: env.account ? undefined : f.user } as Record<
+    string,
+    string | undefined
+  >;
   const currencies = [...new Set(p.totals.map((t) => t.currency))];
   const strip = currencies.flatMap((c) =>
     ['INCOME', 'EXPENSE', 'REFUND', 'TRANSFER']
@@ -522,19 +564,7 @@ export function transactionsPage(
     <section class="card">
       ${filterBar('/transactions', [
         field('Search', 'q', textInput('q', f.q, 'Description or merchant')),
-        field(
-          'User',
-          'user',
-          select(
-            'user',
-            opts.users.map((u) => ({
-              value: u.id,
-              label: u.fullName ? `${u.fullName} (${u.phoneNumber})` : u.phoneNumber,
-            })),
-            f.user,
-            'All users',
-          ),
-        ),
+        ...(env.account ? [] : [userFilter(opts.users, f.user)]),
         field(
           'Type',
           'type',
@@ -578,7 +608,7 @@ export function transactionsPage(
         ),
       ])}
       ${strip.length ? html`<div class="strip">${strip}</div>` : ''}
-      ${transactionsTable(p.rows, { showUser: true })} ${pager(p, params, '/transactions')}
+      ${transactionsTable(p.rows, { showUser: !env.account })} ${pager(p, params, '/transactions')}
     </section>`;
 }
 
@@ -592,8 +622,12 @@ export function transactionPage(
       ${card(
         'Details',
         html`<dl class="props">
-          <dt>User</dt>
-          <dd>${userLink(t.user)}</dd>
+          ${
+            env.account
+              ? ''
+              : html`<dt>User</dt>
+                  <dd>${userLink(t.user)}</dd>`
+          }
           <dt>Type</dt>
           <dd>${badge(t.type)} ${t.transferDirection ? badge(t.transferDirection, 'indigo') : ''}</dd>
           <dt>Amount</dt>
@@ -766,19 +800,7 @@ export function messagesPage(
     <section class="card">
       ${filterBar('/messages', [
         field('Search', 'q', textInput('q', f.q, 'Text or WhatsApp ID')),
-        field(
-          'User',
-          'user',
-          select(
-            'user',
-            users.map((u) => ({
-              value: u.id,
-              label: u.fullName ? `${u.fullName} (${u.phoneNumber})` : u.phoneNumber,
-            })),
-            f.user,
-            'All users',
-          ),
-        ),
+        ...(env.account ? [] : [userFilter(users, f.user)]),
         field(
           'Direction',
           'direction',
@@ -823,6 +845,7 @@ export function messagesPage(
           ),
         ),
       ])}
-      ${messagesTable(p.rows, env, { showUser: true })} ${pager(p, f, '/messages')}
+      ${messagesTable(p.rows, env, { showUser: !env.account })}
+      ${pager(p, { ...f, user: env.account ? undefined : f.user }, '/messages')}
     </section>`;
 }

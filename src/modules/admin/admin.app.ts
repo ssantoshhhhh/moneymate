@@ -33,8 +33,9 @@ import {
   SESSION_COOKIE,
   setSessionCookie,
 } from './admin.auth.js';
-import { crumbs, fmtDay, layout, type LayoutContext } from './admin.components.js';
+import { crumbs, fmtDay, layout, type LayoutContext, type Scope } from './admin.components.js';
 import {
+  accountPickerPage,
   accountsPage,
   auditPage,
   budgetsPage,
@@ -166,11 +167,16 @@ const CSV_HEADER = [
 
 // ------------------------------------------------------------------ app
 
+export const ACCOUNT_COOKIE = 'mm_account';
+const ACCOUNT_COOKIE_MAX_AGE_MS = 30 * 24 * 3600 * 1000;
+
+/** Pages that work before an account is picked. */
+const UNSCOPED_PATHS = /^\/(?:select(?:\/.*)?|system)$/;
+
 interface PageContext {
   deps: AdminAppDeps;
   repo: AdminRepository;
   cssHref: string;
-  env: () => PageEnv;
 }
 
 type PageSpec = { title: string; active: string; crumbs?: SafeHtml; body: SafeHtml };
@@ -180,13 +186,30 @@ interface Renderer {
   notFound(res: Response, what?: string): Promise<void>;
 }
 
+/** The scope resolved for this request by `resolveScope`. */
+function scopeOf(res: Response): Scope {
+  return (res.locals.scope as Scope | undefined) ?? null;
+}
+
+/** The selected account's id, or undefined in the all-accounts view. */
+function accountId(res: Response): string | undefined {
+  const s = scopeOf(res);
+  return s?.kind === 'user' ? s.user.id : undefined;
+}
+
+/** Dates, timezone and currency of the selected account (portal defaults for all accounts). */
+function envFor(deps: AdminAppDeps, scope: Scope): PageEnv {
+  const account = scope?.kind === 'user' ? scope.user : null;
+  const timezone = account?.timezone ?? deps.timezone;
+  return { today: localDate(timezone), timezone, currency: account?.currency ?? deps.currency, account };
+}
+
 export function createAdminApp(deps: AdminAppDeps): Express {
   const app = express();
   const ctx: PageContext = {
     deps,
     repo: new AdminRepository(deps.db),
     cssHref: `/assets/admin.css?v=${encodeURIComponent(deps.version)}`,
-    env: () => ({ today: localDate(deps.timezone), timezone: deps.timezone, currency: deps.currency }),
   };
 
   app.disable('x-powered-by');
@@ -220,9 +243,34 @@ export function createAdminApp(deps: AdminAppDeps): Express {
   const sessions = new AdminSessions(deps.password, deps.sessionHours * 3600 * 1000);
   registerAuth(app, ctx, sessions);
   app.use(requireAdmin(sessions));
+  app.use(resolveScope(ctx));
   registerPages(app, ctx);
   app.use(errorPage(ctx));
   return app;
+}
+
+/**
+ * Reads the selected account from its cookie. Until one is picked (or when it
+ * was deleted) every data page redirects to the account picker.
+ */
+function resolveScope({ deps, repo }: PageContext): RequestHandler {
+  return async (req, res, next) => {
+    const raw = readCookie(req, ACCOUNT_COOKIE);
+    let scope: Scope = null;
+    if (raw === 'all') scope = { kind: 'all' };
+    else if (raw && UUID.test(raw)) {
+      const user = await repo.scopeUser(raw);
+      if (user) scope = { kind: 'user', user };
+      else res.clearCookie(ACCOUNT_COOKIE, { path: '/', secure: deps.secureCookies ?? false });
+    }
+    res.locals.scope = scope;
+    if (!scope && !UNSCOPED_PATHS.test(req.path)) {
+      if (req.method === 'GET') return res.redirect(303, '/select');
+      res.status(409).type('text/plain').send('Select an account first');
+      return;
+    }
+    next();
+  };
 }
 
 function registerAuth(app: Express, { deps, cssHref }: PageContext, sessions: AdminSessions): void {
@@ -271,18 +319,21 @@ function registerAuth(app: Express, { deps, cssHref }: PageContext, sessions: Ad
 
   app.post('/logout', (_req, res) => {
     clearSessionCookie(res, secure);
+    res.clearCookie(ACCOUNT_COOKIE, { path: '/', secure });
     res.redirect(303, '/login');
   });
 }
 
 function renderer({ deps, repo, cssHref }: PageContext): Renderer {
   const render: Renderer['render'] = async (res, page, status = 200) => {
+    const scope = scopeOf(res);
     const ctx: LayoutContext = {
       version: deps.version,
       timezone: deps.timezone,
       env: deps.envName,
-      counts: await repo.tableCounts(),
+      counts: await repo.tableCounts(accountId(res)),
       cssHref,
+      scope,
     };
     res.status(status).type('html').send(layout(ctx, page));
   };
@@ -301,9 +352,10 @@ function renderer({ deps, repo, cssHref }: PageContext): Renderer {
 
 function registerPages(app: Express, ctx: PageContext): void {
   const r = renderer(ctx);
+  registerAccountPicker(app, ctx, r);
   app.get('/', async (_req, res) => {
-    const e = ctx.env();
-    const o = await ctx.repo.overview(e.today, e.currency);
+    const e = envFor(ctx.deps, scopeOf(res));
+    const o = await ctx.repo.overview(e.today, e.currency, accountId(res));
     await r.render(res, { title: 'Dashboard', active: '/', body: dashboardPage(o, e) });
   });
   registerUserPages(app, ctx, r);
@@ -312,53 +364,97 @@ function registerPages(app: Express, ctx: PageContext): void {
   app.use((_req, res) => r.notFound(res));
 }
 
-function registerUserPages(app: Express, { repo, env }: PageContext, { render, notFound }: Renderer): void {
-  app.get('/users', async (req, res) => {
-    const f = parse(userQuery, req);
-    await render(res, { title: 'Users', active: '/users', body: usersPage(await repo.users(f), f, env()) });
-  });
+function registerAccountPicker(app: Express, { deps, repo }: PageContext, { render }: Renderer): void {
+  const secure = deps.secureCookies ?? false;
+  const remember = (res: Response, value: string) =>
+    res.cookie(ACCOUNT_COOKIE, value, {
+      httpOnly: true,
+      sameSite: 'strict',
+      secure,
+      path: '/',
+      maxAge: ACCOUNT_COOKIE_MAX_AGE_MS,
+    });
 
-  app.get('/users/:id', async (req, res) => {
-    const e = env();
-    const d = UUID.test(req.params.id) ? await repo.user(req.params.id, e.today) : null;
-    if (!d) return notFound(res, 'User');
-    const name = d.user.fullName || d.user.phoneNumber;
+  app.get('/select', async (req, res) => {
+    const f = parse(z.object({ q: text }), req);
+    const e = envFor(deps, null);
+    const scope = scopeOf(res);
+    const current = scope?.kind === 'user' ? { kind: 'user' as const, id: scope.user.id } : scope;
     await render(res, {
-      title: name,
-      active: '/users',
-      crumbs: crumbs(['Users', '/users'], name),
-      body: userPage(d, e),
+      title: 'Select account',
+      active: '/select',
+      body: accountPickerPage(await repo.accountCards(e.today, f.q), f, current, e),
     });
   });
 
-  app.get('/messages', async (req, res) => {
-    const f = parse(messageQuery, req);
-    const [p, users] = await Promise.all([repo.messages(f), repo.userOptions()]);
-    await render(res, { title: 'Messages', active: '/messages', body: messagesPage(p, f, users, env()) });
+  app.get('/select/all', (_req, res) => {
+    remember(res, 'all');
+    res.redirect(303, '/');
   });
+
+  app.get('/select/:id', async (req, res) => {
+    const user = UUID.test(req.params.id) ? await repo.scopeUser(req.params.id) : null;
+    if (!user) return res.redirect(303, '/select');
+    remember(res, user.id);
+    res.redirect(303, '/');
+  });
+}
+
+function registerUserPages(app: Express, { deps, repo }: PageContext, { render }: Renderer): void {
+  app.get('/users', async (req, res) => {
+    if (accountId(res)) return res.redirect(303, '/profile');
+    const f = parse(userQuery, req);
+    const e = envFor(deps, scopeOf(res));
+    await render(res, { title: 'Users', active: '/users', body: usersPage(await repo.users(f), f, e) });
+  });
+
+  // Old per-user URLs open that account.
+  app.get('/users/:id', (req, res) => res.redirect(303, `/select/${encodeURIComponent(req.params.id)}`));
+
+  app.get('/profile', async (_req, res) => {
+    const id = accountId(res);
+    if (!id) return res.redirect(303, '/users');
+    const e = envFor(deps, scopeOf(res));
+    const d = await repo.user(id, e.today);
+    if (!d) return res.redirect(303, '/select');
+    await render(res, { title: 'Profile', active: '/profile', body: userPage(d, e) });
+  });
+
+  app.get('/messages', async (req, res) => {
+    const f = { ...parse(messageQuery, req), ...scopedUser(res) };
+    const [p, users] = await Promise.all([repo.messages(f), accountId(res) ? [] : repo.userOptions()]);
+    const e = envFor(deps, scopeOf(res));
+    await render(res, { title: 'Messages', active: '/messages', body: messagesPage(p, f, users, e) });
+  });
+}
+
+/** Forces list filters to the selected account (the URL cannot widen it). */
+function scopedUser(res: Response): { user?: string } {
+  const id = accountId(res);
+  return id ? { user: id } : {};
 }
 
 function registerTransactionPages(
   app: Express,
-  { repo, env }: PageContext,
+  { deps, repo }: PageContext,
   { render, notFound }: Renderer,
 ): void {
   app.get('/transactions', async (req, res) => {
-    const f: TransactionFilter = parse(transactionQuery, req);
+    const f: TransactionFilter = { ...parse(transactionQuery, req), ...scopedUser(res) };
     const [p, users, categories] = await Promise.all([
       repo.transactions(f),
-      repo.userOptions(),
-      repo.categoryOptions(),
+      accountId(res) ? [] : repo.userOptions(),
+      repo.categoryOptions(accountId(res)),
     ]);
     await render(res, {
       title: 'Transactions',
       active: '/transactions',
-      body: transactionsPage(p, f, { users, categories }),
+      body: transactionsPage(p, f, { users, categories }, envFor(deps, scopeOf(res))),
     });
   });
 
   app.get('/transactions.csv', async (req, res) => {
-    const rows = await repo.transactionsForExport(parse(transactionQuery, req));
+    const rows = await repo.transactionsForExport({ ...parse(transactionQuery, req), ...scopedUser(res) });
     const lines = rows.map((t) =>
       [
         t.id,
@@ -381,53 +477,72 @@ function registerTransactionPages(
         .map(csvCell)
         .join(','),
     );
+    const scope = scopeOf(res);
+    const who = scope?.kind === 'user' ? scope.user.phoneNumber.replace(/\D/g, '') : 'all';
     // Leading BOM so Excel opens UTF-8 (₹, names) correctly.
     res
       .type('text/csv; charset=utf-8')
-      .attachment(`moneymate-transactions-${env().today}.csv`)
+      .attachment(`moneymate-${who}-transactions-${envFor(deps, scope).today}.csv`)
       .send(`${UTF8_BOM}${[CSV_HEADER.join(','), ...lines].join('\r\n')}\r\n`);
   });
 
   app.get('/transactions/:id', async (req, res) => {
     const t = UUID.test(req.params.id) ? await repo.transaction(req.params.id) : null;
-    if (!t) return notFound(res, 'Transaction');
+    const id = accountId(res);
+    // A transaction of another account is not visible while one account is selected.
+    if (!t || (id && t.userId !== id)) return notFound(res, 'Transaction');
     const audit = await repo.auditFor(t.id);
     await render(res, {
       title: 'Transaction',
       active: '/transactions',
       crumbs: crumbs(['Transactions', '/transactions'], t.id.slice(0, 8)),
-      body: transactionPage(t, audit, env()),
+      body: transactionPage(t, audit, envFor(deps, scopeOf(res))),
     });
   });
 }
 
-function registerTablePages(app: Express, { repo, env, deps }: PageContext, { render }: Renderer): void {
+function registerTablePages(app: Express, { repo, deps }: PageContext, { render }: Renderer): void {
   const pageOf = (req: Request) => parse(pageQuery, req).page;
-  const simple: [string, string, (req: Request) => Promise<SafeHtml>][] = [
-    ['/accounts', 'Accounts', async (req) => accountsPage(await repo.accounts(pageOf(req)))],
-    ['/categories', 'Categories', async () => categoriesPage(await repo.categories())],
-    ['/budgets', 'Budgets', async (req) => budgetsPage(await repo.budgets(pageOf(req)))],
-    ['/recurring', 'Recurring', async (req) => recurringPage(await repo.recurring(pageOf(req)))],
-    ['/goals', 'Savings goals', async (req) => goalsPage(await repo.goals(pageOf(req)))],
-    ['/reports', 'Reports', async (req) => reportsPage(await repo.reports(pageOf(req)), env())],
+  type Body = (req: Request, e: PageEnv, id: string | undefined) => Promise<SafeHtml>;
+  const simple: [string, string, Body][] = [
+    [
+      '/accounts',
+      'Money accounts',
+      async (req, e, id) => accountsPage(await repo.accounts(pageOf(req), id), e),
+    ],
+    ['/categories', 'Categories', async (_req, e, id) => categoriesPage(await repo.categories(id), e)],
+    ['/budgets', 'Budgets', async (req, e, id) => budgetsPage(await repo.budgets(pageOf(req), id), e)],
+    [
+      '/recurring',
+      'Recurring',
+      async (req, e, id) => recurringPage(await repo.recurring(pageOf(req), id), e),
+    ],
+    ['/goals', 'Savings goals', async (req, e, id) => goalsPage(await repo.goals(pageOf(req), id), e)],
+    ['/reports', 'Reports', async (req, e, id) => reportsPage(await repo.reports(pageOf(req), id), e)],
     [
       '/notifications',
       'Notifications',
-      async (req) => notificationsPage(await repo.notifications(pageOf(req)), env()),
+      async (req, e, id) => notificationsPage(await repo.notifications(pageOf(req), id), e),
     ],
-    ['/conversations', 'Conversations', async () => conversationsPage(await repo.conversations(), env())],
+    [
+      '/conversations',
+      'Conversations',
+      async (_req, e, id) => conversationsPage(await repo.conversations(id), e),
+    ],
   ];
   for (const [path, title, body] of simple) {
     const handler: RequestHandler = async (req, res) => {
-      await render(res, { title, active: path, body: await body(req) });
+      const e = envFor(deps, scopeOf(res));
+      await render(res, { title, active: path, body: await body(req, e, accountId(res)) });
     };
     app.get(path, handler);
   }
 
   app.get('/audit', async (req, res) => {
-    const f = parse(auditQuery, req);
-    const [p, entities] = await Promise.all([repo.audit(f), repo.auditEntityTypes()]);
-    await render(res, { title: 'Audit log', active: '/audit', body: auditPage(p, f, entities, env()) });
+    const f = { ...parse(auditQuery, req), ...scopedUser(res) };
+    const [p, entities] = await Promise.all([repo.audit(f), repo.auditEntityTypes(accountId(res))]);
+    const e = envFor(deps, scopeOf(res));
+    await render(res, { title: 'Audit log', active: '/audit', body: auditPage(p, f, entities, e) });
   });
 
   app.get('/system', async (_req, res) => {

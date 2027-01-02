@@ -171,9 +171,24 @@ describe('admin app auth', () => {
     expect(res.status).toBe(429);
   });
 
+  it('sends a signed-in admin to the account picker before any data page', async () => {
+    const app = buildApp();
+    const login = await request(app).post('/login').type('form').send({ password: PASSWORD });
+    const cookie = String(login.headers['set-cookie']).split(';')[0]!;
+    for (const path of ['/', '/transactions', '/profile']) {
+      const res = await request(app).get(path).set('Cookie', cookie);
+      expect(res.status, path).toBe(303);
+      expect(res.headers.location, path).toBe('/select');
+    }
+    // A malformed account cookie is ignored without touching the database.
+    const bad = await request(app).get('/').set('Cookie', `${cookie}; mm_account=not-a-uuid`);
+    expect(bad.headers.location).toBe('/select');
+  });
+
   it('sign-out clears the cookie', async () => {
     const res = await request(buildApp()).post('/logout');
     expect(res.status).toBe(303);
     expect(String(res.headers['set-cookie'])).toMatch(/mm_admin=;/);
+    expect(String(res.headers['set-cookie'])).toMatch(/mm_account=;/);
   });
 });
