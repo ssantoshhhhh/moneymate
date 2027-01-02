@@ -72,19 +72,20 @@ flowchart LR
 
 ### Runtime Processes
 
-| Process | Entrypoint | Responsibility |
-| --- | --- | --- |
-| **API** | `src/server.ts` | Express 5 HTTP server (`PORT`, default `9000`). Serves `/webhooks/whatsapp` (verification + HMAC-verified ingestion) and `/health*`. Persists inbound rows and enqueues BullMQ jobs only — no AI, no report rendering. |
-| **Worker** | `src/worker.ts` | Runs BullMQ workers for all 5 queues (`whatsapp-inbound`, `whatsapp-outbound`, `whatsapp-status`, `reports`, `scheduler`), runs the `InboundRecovery` sweeper every 60 s, and exposes internal `/health*` on `WORKER_HEALTH_PORT` (default `9001`). Can be scaled horizontally (`--scale worker=3`). |
-| **Reporting Service** | `reporting-service/app/main.py` | Internal FastAPI service (port `8000`). Accepts `ReportPayload` JSON with `X-API-Key`, independently reconciles all totals against raw rows, renders Excel (`.xlsx`) via `openpyxl` or PDF via `ReportLab`, re-opens and validates output, and returns base64 + SHA-256 + check results. |
-| **Migrate (one-shot)** | `docker-compose.yml` | Runs `prisma migrate deploy`, `npm run db:seed`, and `npm run db:app-role` using the owner DB role before `backend` and `worker` start. |
-| **PostgreSQL 17** | compose | Primary system of record (financial ledger, messages, states, reports, audit logs). |
-| **Redis 7.4** | compose | BullMQ queues (AOF enabled), per-user processing locks, per-user rate limiting, and global outbound send-rate limiting across worker replicas. |
-| **Caddy 2.10** | `docker-compose.prod.yml` | Production-only reverse proxy providing automatic Let's Encrypt TLS on ports 80/443. Exposes **only** `/webhooks/whatsapp*`, `/health`, and `/health/live`. |
+| Process                | Entrypoint                      | Responsibility                                                                                                                                                                                                                                                                                       |
+| ---------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **API**                | `src/server.ts`                 | Express 5 HTTP server (`PORT`, default `9000`). Serves `/webhooks/whatsapp` (verification + HMAC-verified ingestion) and `/health*`. Persists inbound rows and enqueues BullMQ jobs only — no AI, no report rendering.                                                                               |
+| **Worker**             | `src/worker.ts`                 | Runs BullMQ workers for all 5 queues (`whatsapp-inbound`, `whatsapp-outbound`, `whatsapp-status`, `reports`, `scheduler`), runs the `InboundRecovery` sweeper every 60 s, and exposes internal `/health*` on `WORKER_HEALTH_PORT` (default `9001`). Can be scaled horizontally (`--scale worker=3`). |
+| **Reporting Service**  | `reporting-service/app/main.py` | Internal FastAPI service (port `8000`). Accepts `ReportPayload` JSON with `X-API-Key`, independently reconciles all totals against raw rows, renders Excel (`.xlsx`) via `openpyxl` or PDF via `ReportLab`, re-opens and validates output, and returns base64 + SHA-256 + check results.             |
+| **Migrate (one-shot)** | `docker-compose.yml`            | Runs `prisma migrate deploy`, `npm run db:seed`, and `npm run db:app-role` using the owner DB role before `backend` and `worker` start.                                                                                                                                                              |
+| **PostgreSQL 17**      | compose                         | Primary system of record (financial ledger, messages, states, reports, audit logs).                                                                                                                                                                                                                  |
+| **Redis 7.4**          | compose                         | BullMQ queues (AOF enabled), per-user processing locks, per-user rate limiting, and global outbound send-rate limiting across worker replicas.                                                                                                                                                       |
+| **Caddy 2.10**         | `docker-compose.prod.yml`       | Production-only reverse proxy providing automatic Let's Encrypt TLS on ports 80/443. Exposes **only** `/webhooks/whatsapp*`, `/health`, and `/health/live`.                                                                                                                                          |
 
 ### Composition Root (`src/container.ts`)
 
 Both `src/server.ts` and `src/worker.ts` (as well as E2E tests) construct dependencies via `createContainer(env, logger, overrides)`. It wires:
+
 - Prisma DB client (`@prisma/adapter-pg`) and Redis (`ioredis`)
 - BullMQ queues (`createQueues`)
 - `WhatsAppProvider` (`MetaCloudWhatsAppProvider` or `MockWhatsAppProvider`)
@@ -178,16 +179,16 @@ moneymate/
 
 ## 4. Tech Stack
 
-| Layer | Technologies |
-| --- | --- |
-| **Backend Runtime** | Node.js `>= 22.12` (Docker uses `node:24-bookworm-slim`), TypeScript `6.0.3` (strict ESM) |
-| **HTTP & Security** | Express `5.3.0`, Helmet `8.3.1`, `express-rate-limit` `8.7.5`, Zod `4.6.7`, Pino `10.4.0` / `pino-http` `11.0.0` |
-| **Math & Data** | `decimal.js` `10.6.0` (precision 34, banker's rounding), PostgreSQL `17-alpine`, Prisma `7.10.1` (`@prisma/adapter-pg`, `pg` `8.23.1`) |
-| **Queues & Caching** | Redis `7.4-alpine`, `ioredis` `5.11.1`, BullMQ `5.81.6` |
-| **Reporting Service** | Python `3.12`, FastAPI, Pydantic v2, `openpyxl`, `ReportLab`, `uvicorn`, `fonts-dejavu-core` |
-| **External Integrations** | Meta WhatsApp Cloud API (default `v23.0`), OpenAI API (optional: structured outputs, tools, transcription, vision) |
-| **Testing & Tooling** | Vitest `4.1.12`, Supertest `7.3.2`, ESLint `9.39.5`, Prettier `3.10.2`, `tsx` `4.21.0`, Pytest |
-| **Deployment** | Docker / Docker Compose, Caddy `2.10-alpine` (Let's Encrypt TLS) |
+| Layer                     | Technologies                                                                                                                           |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **Backend Runtime**       | Node.js `>= 22.12` (Docker uses `node:24-bookworm-slim`), TypeScript `6.0.3` (strict ESM)                                              |
+| **HTTP & Security**       | Express `5.3.0`, Helmet `8.3.1`, `express-rate-limit` `8.7.5`, Zod `4.6.7`, Pino `10.4.0` / `pino-http` `11.0.0`                       |
+| **Math & Data**           | `decimal.js` `10.6.0` (precision 34, banker's rounding), PostgreSQL `17-alpine`, Prisma `7.10.1` (`@prisma/adapter-pg`, `pg` `8.23.1`) |
+| **Queues & Caching**      | Redis `7.4-alpine`, `ioredis` `5.11.1`, BullMQ `5.81.6`                                                                                |
+| **Reporting Service**     | Python `3.12`, FastAPI, Pydantic v2, `openpyxl`, `ReportLab`, `uvicorn`, `fonts-dejavu-core`                                           |
+| **External Integrations** | Meta WhatsApp Cloud API (default `v23.0`), OpenAI API (optional: structured outputs, tools, transcription, vision)                     |
+| **Testing & Tooling**     | Vitest `4.1.12`, Supertest `7.3.2`, ESLint `9.39.5`, Prettier `3.10.2`, `tsx` `4.21.0`, Pytest                                         |
+| **Deployment**            | Docker / Docker Compose, Caddy `2.10-alpine` (Let's Encrypt TLS)                                                                       |
 
 ---
 
@@ -261,7 +262,7 @@ sequenceDiagram
 
 `ConversationService` (`src/modules/conversation/conversation.service.ts`) processes every message through strict gates in order:
 
-1. **Consent Gate:** If `user.consentVersion !== PRIVACY_NOTICE_VERSION` (`2026-12-v1`), no message is interpreted or stored as financial data. The user receives the consent prompt with *I agree* (`consent:accept`) and *Privacy details* (`consent:privacy`) buttons.
+1. **Consent Gate:** If `user.consentVersion !== PRIVACY_NOTICE_VERSION` (`2026-12-v1`), no message is interpreted or stored as financial data. The user receives the consent prompt with _I agree_ (`consent:accept`) and _Privacy details_ (`consent:privacy`) buttons.
 2. **Deletion-Pending Gate:** If `user.status === 'DELETION_REQUESTED'`, new financial entries are blocked. Only `/canceldelete` (or button `del:cancel`) and `/export` are allowed during the 7-day grace period.
 3. **Message Type Dispatch:**
    - `INTERACTIVE` → Button handler
@@ -275,27 +276,27 @@ sequenceDiagram
 
 Slash commands bypass the AI layer completely:
 
-| Category | Commands | Purpose |
-| --- | --- | --- |
-| **General** | `/help`, `/start`, `/menu`, `/privacy` | Help guide and privacy details |
-| **Summaries & Ledger** | `/balance`, `/today`, `/week`, `/month`, `/income [period]`, `/expenses [period]`, `/categories [period]`, `/history [n]` (1–30), `/undo` | Instant decimal-safe reads and undo last transaction |
-| **Budgets** | `/budget`, `/budgets`, `/removebudget <category\|overall>` | View or remove effective-dated monthly budgets |
-| **Goals** | `/goals` | List savings goals and progress |
-| **Recurring** | `/recurring`, `/subscriptions`, `/pause <id\|name>`, `/resume <id\|name>`, `/stop <id\|name>` | Manage recurring schedules |
-| **Reports** | `/report [period]`, `/pdf [period]`, `/reports`, `/resend <n>` | Queue Excel/PDF reports, view history, regenerate/resend |
-| **Accounts & Categories** | `/accounts`, `/addaccount <type> <name> [balance]`, `/addcategory <name> [income\|expense]` | Track accounts (cash, bank, savings, credit, wallet) and custom categories |
-| **Settings** | `/settings`, `/currency <code>`, `/timezone <iana>`, `/name <name>`, `/daily <HH:mm\|9pm\|off>`, `/monthly on\|off`, `/alerts on\|off`, `/reminders on\|off` | Preferences and notification toggles |
-| **Privacy** | `/export`, `/delete`, `/canceldelete` | Export JSON (+ Excel if transactions exist), schedule/cancel deletion |
+| Category                  | Commands                                                                                                                                                     | Purpose                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| **General**               | `/help`, `/start`, `/menu`, `/privacy`                                                                                                                       | Help guide and privacy details                                             |
+| **Summaries & Ledger**    | `/balance`, `/today`, `/week`, `/month`, `/income [period]`, `/expenses [period]`, `/categories [period]`, `/history [n]` (1–30), `/undo`                    | Instant decimal-safe reads and undo last transaction                       |
+| **Budgets**               | `/budget`, `/budgets`, `/removebudget <category\|overall>`                                                                                                   | View or remove effective-dated monthly budgets                             |
+| **Goals**                 | `/goals`                                                                                                                                                     | List savings goals and progress                                            |
+| **Recurring**             | `/recurring`, `/subscriptions`, `/pause <id\|name>`, `/resume <id\|name>`, `/stop <id\|name>`                                                                | Manage recurring schedules                                                 |
+| **Reports**               | `/report [period]`, `/pdf [period]`, `/reports`, `/resend <n>`                                                                                               | Queue Excel/PDF reports, view history, regenerate/resend                   |
+| **Accounts & Categories** | `/accounts`, `/addaccount <type> <name> [balance]`, `/addcategory <name> [income\|expense]`                                                                  | Track accounts (cash, bank, savings, credit, wallet) and custom categories |
+| **Settings**              | `/settings`, `/currency <code>`, `/timezone <iana>`, `/name <name>`, `/daily <HH:mm\|9pm\|off>`, `/monthly on\|off`, `/alerts on\|off`, `/reminders on\|off` | Preferences and notification toggles                                       |
+| **Privacy**               | `/export`, `/delete`, `/canceldelete`                                                                                                                        | Export JSON (+ Excel if transactions exist), schedule/cancel deletion      |
 
 ### Interactive Button Protocol
 
-| Button ID Pattern | Action |
-| --- | --- |
-| `consent:accept` / `consent:privacy` | Accept privacy notice / show privacy details |
-| `cs:<stateId>:yes` / `cs:<stateId>:no` | Confirm or cancel pending `ConversationState` (`create_tx`, `delete_tx`, `create_recurring`, `delete_account`) |
-| `tx:undo:<sourceMessageId>` | Soft-delete all transactions created by a specific inbound message (batch-safe) |
-| `rec:yes:<recurringId>:<YYYY-MM-DD>` / `rec:skip:...` | Record or skip a `REMIND`-mode recurring occurrence |
-| `del:cancel` | Cancel scheduled account deletion |
+| Button ID Pattern                                     | Action                                                                                                         |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `consent:accept` / `consent:privacy`                  | Accept privacy notice / show privacy details                                                                   |
+| `cs:<stateId>:yes` / `cs:<stateId>:no`                | Confirm or cancel pending `ConversationState` (`create_tx`, `delete_tx`, `create_recurring`, `delete_account`) |
+| `tx:undo:<sourceMessageId>`                           | Soft-delete all transactions created by a specific inbound message (batch-safe)                                |
+| `rec:yes:<recurringId>:<YYYY-MM-DD>` / `rec:skip:...` | Record or skip a `REMIND`-mode recurring occurrence                                                            |
+| `del:cancel`                                          | Cancel scheduled account deletion                                                                              |
 
 ---
 
@@ -303,11 +304,11 @@ Slash commands bypass the AI layer completely:
 
 ### Providers (`src/modules/ai/`)
 
-| `AI_PROVIDER` | Class | Capabilities | Notes |
-| --- | --- | --- | --- |
-| `rules` *(default)* | `RulesAiProvider` | Text interpretation only (~1 ms, no network) | Deterministic engine covering single & multi-line lists, relative dates, Indian amounts (`20k`, `1.5 lakh`, `₹1,00,000`), common Hinglish, questions, budgets, goals, recurring, corrections. 93/93 baseline on `tests/eval/interpretation-cases.json`. |
-| `openai` *(optional)* | `OpenAiProvider` | Text, voice transcription, receipt vision, tool-based insights | Uses OpenAI structured outputs (strict JSON Schema). On `AiError`, `ConversationService` falls back automatically to `RulesAiProvider` and notifies the user that degraded mode was used for recorded transactions. |
-| `mock` *(tests only)* | `MockAiProvider` | Rules + media fixtures | Refused at startup when `NODE_ENV=production`. |
+| `AI_PROVIDER`         | Class             | Capabilities                                                   | Notes                                                                                                                                                                                                                                                   |
+| --------------------- | ----------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rules` _(default)_   | `RulesAiProvider` | Text interpretation only (~1 ms, no network)                   | Deterministic engine covering single & multi-line lists, relative dates, Indian amounts (`20k`, `1.5 lakh`, `₹1,00,000`), common Hinglish, questions, budgets, goals, recurring, corrections. 93/93 baseline on `tests/eval/interpretation-cases.json`. |
+| `openai` _(optional)_ | `OpenAiProvider`  | Text, voice transcription, receipt vision, tool-based insights | Uses OpenAI structured outputs (strict JSON Schema). On `AiError`, `ConversationService` falls back automatically to `RulesAiProvider` and notifies the user that degraded mode was used for recorded transactions.                                     |
+| `mock` _(tests only)_ | `MockAiProvider`  | Rules + media fixtures                                         | Refused at startup when `NODE_ENV=production`.                                                                                                                                                                                                          |
 
 ### Structured Interpretation Contract (`ai.contract.ts`)
 
@@ -338,7 +339,8 @@ Before any interpreted transaction can be saved, `TransactionGuards.plan()` enfo
 
 ### Grounded Financial Insights (`src/modules/insights/insights.service.ts`)
 
-For open-ended questions like *"Where am I spending most?"*:
+For open-ended questions like _"Where am I spending most?"_:
+
 - The model only gets access to **6 read-only, user-scoped tools**: `get_period_summary`, `get_category_breakdown`, `get_monthly_trend`, `compare_periods`, `get_top_expenses`, `get_unusual_expenses`.
 - Every number in the LLM's answer is checked by `unsupportedNumbers()` against the raw tool outputs (allowing rounded variants, small counts `≤ 12`, dates, and nearby years).
 - If any number is unsupported, or no tool was called, or OpenAI is unavailable, MoneyMate automatically replies with `InsightsService.deterministic()` (rule-based trend, top category, biggest increase, unusual expense, savings rate, and budget tip).
@@ -383,7 +385,7 @@ All chat summaries, insights, Excel workbooks, and PDF statements share the same
 - **Transactions (`transactions/`):** Supports `INCOME`, `EXPENSE`, `REFUND` (optional `refundOfId`), and `TRANSFER` (two linked rows sharing `transferGroupId` with `OUT`/`IN`). Soft-deleted via `deletedAt` so undo works and audit history stays intact. Every create/update/delete writes an `audit_logs` record.
 - **Budgets (`budgets/`):** `MONTHLY`, either overall (`categoryId = NULL`) or per expense category. **Effective-dated** (`effectiveFrom` inclusive, `effectiveTo` exclusive): changing a budget closes the prior row at the start of the current month so historical reports stay accurate. Alert thresholds: **50%, 80%, 100%** (each `(budget, month, threshold)` claimed once in `notification_logs`). Statuses: `On track` (`< 80%`), `Near limit` (`80%–100%`), `Exceeded` (`> 100%`).
 - **Recurring Transactions (`recurring/`):** Schedules only — not counted as spending until recorded. Supports `DAILY`, `WEEKLY` (`anchorDay` 0–6), and `MONTHLY` (`anchorDay` 1–31, clamped to month end) with `interval >= 1`. Two modes:
-  - `REMIND` *(default)*: asks the user with `Yes, record it` / `Skip` buttons.
+  - `REMIND` _(default)_: asks the user with `Yes, record it` / `Skip` buttons.
   - `AUTO`: records directly with `actor = 'SCHEDULER'` and notifies the user with an undo hint.
   - Optional `remindDaysBefore` upcoming reminder.
 - **Savings Goals (`goals/`):** Tracked separately from account balances via explicit `SavingsGoalContribution` rows (positive deposit, negative withdrawal). `currentAmount` is updated in the same DB transaction as each contribution. Milestones notified once each at **25%, 50%, 75%, 100%** (reaching 100% marks the goal `ACHIEVED`).
@@ -396,26 +398,27 @@ Defined in `prisma/schema.prisma` (14 models) and hardened in `prisma/migrations
 
 ### Models Overview
 
-| Table | Purpose | Key Constraints / Notes |
-| --- | --- | --- |
-| `users` | Account identity (`wa_id`, E.164 `phone_number`), currency, timezone, status, consent, `last_inbound_at` | `currency ~ '^[A-Z]{3}$'`, `phone_number` E.164 check |
-| `accounts` | User financial accounts | Unique `(user_id, name)`; `opening_balance` & `opening_balance_date` must both be NULL or both set; partial unique index: one default per user |
-| `categories` | System (`user_id IS NULL`) & custom categories | `is_system = (user_id IS NULL)`; case-insensitive unique custom name per `(user_id, kind)`; unique system name per `(kind, name)` |
-| `transactions` | Core financial ledger | `amount > 0`; transfer shape check (`transfer_group_id` & `transfer_direction` required iff `TRANSFER`); unique `(source_message_id, source_index)` & `(recurring_id, recurrence_date)`; unique transfer leg index; soft delete via `deleted_at` |
-| `budgets` | Effective-dated monthly budgets | `amount > 0`; `effective_to > effective_from`; partial unique index: one open budget per `(user, category, period)` |
-| `recurring_transactions` | Payment/income schedules | `type IN ('INCOME', 'EXPENSE')`; `amount > 0`; `interval >= 1`; `anchor_day` validated for `WEEKLY`/`MONTHLY` |
-| `savings_goals` | Goal targets & denormalized running total | Unique `(user_id, name)`; `target_amount > 0`; `last_milestone_pct` 0–100 |
-| `savings_goal_contributions` | Deposits/withdrawals toward a goal | `amount <> 0` |
-| `notification_preferences` | Per-user notification toggles & `daily_summary_time` | `daily_summary_time` format `HH:mm` |
-| `notification_logs` | Idempotency ledger for every notification | Unique `dedupe_key` (e.g. `budget:<id>:2026-12:80`, `daily:<userId>:2026-12-26`) |
-| `whatsapp_messages` | All inbound & outbound messages + delivery statuses | Unique `wa_message_id`; `peer_wa_id` digits check (`^[1-9][0-9]{6,14}$`); indexes for ordering, retention & receipt `media_sha256` dedupe |
-| `conversation_states` | One active pending confirmation/clarification per user | Versioned JSON `payload`, `expires_at` |
-| `audit_logs` | Append-only history of financial & privacy mutations | `BEFORE UPDATE` trigger prevents updates; runtime DB role has `UPDATE`/`DELETE`/`TRUNCATE` revoked |
-| `generated_reports` | Report metadata, `data_version` fingerprint, storage key, delivery status | `end_date >= start_date`; indexed by `(user_id, type, start_date, end_date)` & `expires_at` |
+| Table                        | Purpose                                                                                                  | Key Constraints / Notes                                                                                                                                                                                                                          |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `users`                      | Account identity (`wa_id`, E.164 `phone_number`), currency, timezone, status, consent, `last_inbound_at` | `currency ~ '^[A-Z]{3}$'`, `phone_number` E.164 check                                                                                                                                                                                            |
+| `accounts`                   | User financial accounts                                                                                  | Unique `(user_id, name)`; `opening_balance` & `opening_balance_date` must both be NULL or both set; partial unique index: one default per user                                                                                                   |
+| `categories`                 | System (`user_id IS NULL`) & custom categories                                                           | `is_system = (user_id IS NULL)`; case-insensitive unique custom name per `(user_id, kind)`; unique system name per `(kind, name)`                                                                                                                |
+| `transactions`               | Core financial ledger                                                                                    | `amount > 0`; transfer shape check (`transfer_group_id` & `transfer_direction` required iff `TRANSFER`); unique `(source_message_id, source_index)` & `(recurring_id, recurrence_date)`; unique transfer leg index; soft delete via `deleted_at` |
+| `budgets`                    | Effective-dated monthly budgets                                                                          | `amount > 0`; `effective_to > effective_from`; partial unique index: one open budget per `(user, category, period)`                                                                                                                              |
+| `recurring_transactions`     | Payment/income schedules                                                                                 | `type IN ('INCOME', 'EXPENSE')`; `amount > 0`; `interval >= 1`; `anchor_day` validated for `WEEKLY`/`MONTHLY`                                                                                                                                    |
+| `savings_goals`              | Goal targets & denormalized running total                                                                | Unique `(user_id, name)`; `target_amount > 0`; `last_milestone_pct` 0–100                                                                                                                                                                        |
+| `savings_goal_contributions` | Deposits/withdrawals toward a goal                                                                       | `amount <> 0`                                                                                                                                                                                                                                    |
+| `notification_preferences`   | Per-user notification toggles & `daily_summary_time`                                                     | `daily_summary_time` format `HH:mm`                                                                                                                                                                                                              |
+| `notification_logs`          | Idempotency ledger for every notification                                                                | Unique `dedupe_key` (e.g. `budget:<id>:2026-12:80`, `daily:<userId>:2026-12-26`)                                                                                                                                                                 |
+| `whatsapp_messages`          | All inbound & outbound messages + delivery statuses                                                      | Unique `wa_message_id`; `peer_wa_id` digits check (`^[1-9][0-9]{6,14}$`); indexes for ordering, retention & receipt `media_sha256` dedupe                                                                                                        |
+| `conversation_states`        | One active pending confirmation/clarification per user                                                   | Versioned JSON `payload`, `expires_at`                                                                                                                                                                                                           |
+| `audit_logs`                 | Append-only history of financial & privacy mutations                                                     | `BEFORE UPDATE` trigger prevents updates; runtime DB role has `UPDATE`/`DELETE`/`TRUNCATE` revoked                                                                                                                                               |
+| `generated_reports`          | Report metadata, `data_version` fingerprint, storage key, delivery status                                | `end_date >= start_date`; indexed by `(user_id, type, start_date, end_date)` & `expires_at`                                                                                                                                                      |
 
 ### Cross-User Ownership Triggers
 
 Migration SQL defines PostgreSQL triggers enforcing that every reference belongs to the same user (never trusting application code alone):
+
 - `transactions_integrity`
 - `budgets_owned_refs`
 - `recurring_owned_refs`
@@ -425,6 +428,7 @@ Migration SQL defines PostgreSQL triggers enforcing that every reference belongs
 ### Least-Privilege Runtime Role (`prisma/app-role.ts`)
 
 When `APP_DATABASE_USER` and `APP_DATABASE_PASSWORD` are set (mandatory in production via `docker-compose.prod.yml`), the `migrate` container configures a login role with:
+
 - `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT`
 - `SELECT, INSERT, UPDATE, DELETE` on data tables (plus default privileges for future migrations)
 - **No** `CREATE` on schema `public` (cannot run DDL)
@@ -437,13 +441,13 @@ When `APP_DATABASE_USER` and `APP_DATABASE_PASSWORD` are set (mandatory in produ
 
 ### BullMQ Queues (`src/jobs/queues.ts` & `src/jobs/workers.ts`)
 
-| Queue | Attempts | Backoff | Worker Concurrency | Special Settings |
-| --- | --- | --- | --- | --- |
-| `whatsapp-inbound` | 3 | exponential, 1s, jitter 0.5 | `WORKER_CONCURRENCY` (10) | Deterministic `jobId`: `in-<messageId>`. Final failure marks row `FAILED` & notifies user. |
-| `whatsapp-outbound` | 5 | exponential, 1s, jitter 0.5 | `WORKER_CONCURRENCY` (10) | Global Redis rate limiter: `WHATSAPP_MAX_SENDS_PER_SECOND` / 1000 ms. `jobId`: `out-<messageId>`. |
-| `whatsapp-status` | 6 | exponential, 2s, jitter 0.5 | `WORKER_CONCURRENCY` (10) | `jobId`: `st-<base64url(waMessageId)>-<status>`. Retries `StatusNotFoundYetError` if status overtakes send response. |
-| `reports` | 3 | exponential, 5s, jitter 0.3 | 2 | `lockDuration: 180_000 ms`. `jobId`: `rep-<reportId>`. |
-| `scheduler` | 1 | none | 1 | `lockDuration: 300_000 ms`. Upserted idempotently across worker replicas. |
+| Queue               | Attempts | Backoff                     | Worker Concurrency        | Special Settings                                                                                                     |
+| ------------------- | -------- | --------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `whatsapp-inbound`  | 3        | exponential, 1s, jitter 0.5 | `WORKER_CONCURRENCY` (10) | Deterministic `jobId`: `in-<messageId>`. Final failure marks row `FAILED` & notifies user.                           |
+| `whatsapp-outbound` | 5        | exponential, 1s, jitter 0.5 | `WORKER_CONCURRENCY` (10) | Global Redis rate limiter: `WHATSAPP_MAX_SENDS_PER_SECOND` / 1000 ms. `jobId`: `out-<messageId>`.                    |
+| `whatsapp-status`   | 6        | exponential, 2s, jitter 0.5 | `WORKER_CONCURRENCY` (10) | `jobId`: `st-<base64url(waMessageId)>-<status>`. Retries `StatusNotFoundYetError` if status overtakes send response. |
+| `reports`           | 3        | exponential, 5s, jitter 0.3 | 2                         | `lockDuration: 180_000 ms`. `jobId`: `rep-<reportId>`.                                                               |
+| `scheduler`         | 1        | none                        | 1                         | `lockDuration: 300_000 ms`. Upserted idempotently across worker replicas.                                            |
 
 Completed jobs are retained briefly (`age: 3600`, `count: 5000`); failed jobs are kept 7 days for inspection (job data never contains secrets).
 
@@ -471,7 +475,7 @@ Outside the 24-hour customer-service window, Meta only allows pre-approved templ
 - `daily_summary`
 - `monthly_summary`
 - `budget_alert`
-- `recurring_confirm` (quick replies: *Yes, record it*, *Skip*)
+- `recurring_confirm` (quick replies: _Yes, record it_, _Skip_)
 - `recurring_upcoming`
 - `recurring_recorded`
 
@@ -551,64 +555,64 @@ stateDiagram-v2
 
 All backend variables are declared and validated in `src/config/environment.ts` (nothing else reads `process.env`).
 
-| Variable | Default | Required in Prod | Description |
-| --- | --- | --- | --- |
-| `NODE_ENV` | `development` | `production` | Runtime mode (`development` / `test` / `production`) |
-| `PORT` | `9000` | no | API HTTP listen port |
-| `LOG_LEVEL` | `info` | no | Pino log level |
-| `TRUST_PROXY_HOPS` | `0` (`1` in prod compose) | no | Reverse proxy hops for `req.ip` |
-| `SHUTDOWN_TIMEOUT_MS` | `15000` | no | Graceful drain deadline |
-| `DATABASE_URL` | *(required)* | yes | `postgresql://` connection string (app role in prod) |
-| `DATABASE_POOL_MAX` | `10` | no | Pool size (`1–100`) |
-| `APP_DATABASE_USER` / `PASSWORD` | — | yes (prod compose) | Least-privilege runtime PostgreSQL role |
-| `REDIS_URL` | `redis://localhost:6379` | yes | `redis://` or `rediss://` URL |
-| `QUEUE_PREFIX` | `moneymate` | no | BullMQ & Redis key prefix |
-| `WORKER_CONCURRENCY` | `10` | no | Concurrency for inbound/outbound/status workers |
-| `WORKER_HEALTH_PORT` | `9001` | no | Internal worker health server port |
-| `USER_RATE_LIMIT_PER_MINUTE` | `30` | no | Per-sender inbound rate limit |
-| `WEBHOOK_RATE_LIMIT_PER_MINUTE` | `1200` | no | Per-IP webhook endpoint limit |
-| `WHATSAPP_PROVIDER` | `mock` | must be `meta` | `meta` or `mock` |
-| `WHATSAPP_ACCESS_TOKEN` | — | when `meta` | Permanent System User token |
-| `WHATSAPP_PHONE_NUMBER_ID` | — | when `meta` | Sending phone number ID |
-| `WHATSAPP_BUSINESS_ACCOUNT_ID` | — | for templates | WABA ID (used by `whatsapp:templates`) |
-| `WHATSAPP_VERIFY_TOKEN` | — | when `meta` | Webhook verification token (no `dev-only`) |
-| `WHATSAPP_APP_SECRET` | — | when `meta` | Meta App Secret ≥ 16 chars (no `dev-only`) |
-| `WHATSAPP_API_VERSION` | `v23.0` | no | Graph API version |
-| `WHATSAPP_GRAPH_BASE_URL` | `https://graph.facebook.com` | no | Graph API base URL |
-| `WHATSAPP_MAX_SENDS_PER_SECOND` | `20` | no | Global outbound send cap |
-| `WHATSAPP_HTTP_TIMEOUT_MS` | `15000` | no | Meta HTTP timeout |
-| `WHATSAPP_MOCK_OUTBOX_FILE` | — | mock only | JSONL file capturing mock outbound replies |
-| `AI_PROVIDER` | `rules` | `rules` or `openai` | `rules`, `openai`, or `mock` (tests only) |
-| `OPENAI_API_KEY` | — | when `openai` | OpenAI API key |
-| `OPENAI_MODEL` | — | when `openai` | Model supporting structured outputs, tools & vision |
-| `OPENAI_TRANSCRIPTION_MODEL` | — | optional | Audio transcription model for voice notes |
-| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | no | OpenAI API base URL |
-| `OPENAI_TIMEOUT_MS` | `20000` | no | OpenAI HTTP timeout |
-| `MAX_MEDIA_BYTES` | `16777216` (16 MB) | no | Max downloaded voice note / receipt image |
-| `APP_TIMEZONE` | `Asia/Kolkata` | no | Default IANA timezone for new users |
-| `DEFAULT_CURRENCY` | `INR` | no | Default ISO 4217 currency for new users |
-| `REPORTING_SERVICE_URL` | — | yes | Internal URL of Python reporting service |
-| `REPORTING_SERVICE_API_KEY` | — | yes (≥ 24 chars) | Shared secret header `X-API-Key` (no `dev-only`) |
-| `REPORT_STORAGE_DIR` | `./storage/reports` | no | Private on-disk report store path |
-| `REPORT_RETENTION_HOURS` | `72` | no | Hours before report files are deleted |
-| `REPORTING_TIMEOUT_MS` | `120000` | no | Node→Python render timeout |
-| `ENABLE_SCHEDULER` | `false` (`true` in compose) | no | Enables BullMQ scheduler worker |
-| `MONEYMATE_DOMAIN` | — | yes (prod compose) | Public domain served by Caddy |
+| Variable                         | Default                      | Required in Prod    | Description                                          |
+| -------------------------------- | ---------------------------- | ------------------- | ---------------------------------------------------- |
+| `NODE_ENV`                       | `development`                | `production`        | Runtime mode (`development` / `test` / `production`) |
+| `PORT`                           | `9000`                       | no                  | API HTTP listen port                                 |
+| `LOG_LEVEL`                      | `info`                       | no                  | Pino log level                                       |
+| `TRUST_PROXY_HOPS`               | `0` (`1` in prod compose)    | no                  | Reverse proxy hops for `req.ip`                      |
+| `SHUTDOWN_TIMEOUT_MS`            | `15000`                      | no                  | Graceful drain deadline                              |
+| `DATABASE_URL`                   | _(required)_                 | yes                 | `postgresql://` connection string (app role in prod) |
+| `DATABASE_POOL_MAX`              | `10`                         | no                  | Pool size (`1–100`)                                  |
+| `APP_DATABASE_USER` / `PASSWORD` | —                            | yes (prod compose)  | Least-privilege runtime PostgreSQL role              |
+| `REDIS_URL`                      | `redis://localhost:6379`     | yes                 | `redis://` or `rediss://` URL                        |
+| `QUEUE_PREFIX`                   | `moneymate`                  | no                  | BullMQ & Redis key prefix                            |
+| `WORKER_CONCURRENCY`             | `10`                         | no                  | Concurrency for inbound/outbound/status workers      |
+| `WORKER_HEALTH_PORT`             | `9001`                       | no                  | Internal worker health server port                   |
+| `USER_RATE_LIMIT_PER_MINUTE`     | `30`                         | no                  | Per-sender inbound rate limit                        |
+| `WEBHOOK_RATE_LIMIT_PER_MINUTE`  | `1200`                       | no                  | Per-IP webhook endpoint limit                        |
+| `WHATSAPP_PROVIDER`              | `mock`                       | must be `meta`      | `meta` or `mock`                                     |
+| `WHATSAPP_ACCESS_TOKEN`          | —                            | when `meta`         | Permanent System User token                          |
+| `WHATSAPP_PHONE_NUMBER_ID`       | —                            | when `meta`         | Sending phone number ID                              |
+| `WHATSAPP_BUSINESS_ACCOUNT_ID`   | —                            | for templates       | WABA ID (used by `whatsapp:templates`)               |
+| `WHATSAPP_VERIFY_TOKEN`          | —                            | when `meta`         | Webhook verification token (no `dev-only`)           |
+| `WHATSAPP_APP_SECRET`            | —                            | when `meta`         | Meta App Secret ≥ 16 chars (no `dev-only`)           |
+| `WHATSAPP_API_VERSION`           | `v23.0`                      | no                  | Graph API version                                    |
+| `WHATSAPP_GRAPH_BASE_URL`        | `https://graph.facebook.com` | no                  | Graph API base URL                                   |
+| `WHATSAPP_MAX_SENDS_PER_SECOND`  | `20`                         | no                  | Global outbound send cap                             |
+| `WHATSAPP_HTTP_TIMEOUT_MS`       | `15000`                      | no                  | Meta HTTP timeout                                    |
+| `WHATSAPP_MOCK_OUTBOX_FILE`      | —                            | mock only           | JSONL file capturing mock outbound replies           |
+| `AI_PROVIDER`                    | `rules`                      | `rules` or `openai` | `rules`, `openai`, or `mock` (tests only)            |
+| `OPENAI_API_KEY`                 | —                            | when `openai`       | OpenAI API key                                       |
+| `OPENAI_MODEL`                   | —                            | when `openai`       | Model supporting structured outputs, tools & vision  |
+| `OPENAI_TRANSCRIPTION_MODEL`     | —                            | optional            | Audio transcription model for voice notes            |
+| `OPENAI_BASE_URL`                | `https://api.openai.com/v1`  | no                  | OpenAI API base URL                                  |
+| `OPENAI_TIMEOUT_MS`              | `20000`                      | no                  | OpenAI HTTP timeout                                  |
+| `MAX_MEDIA_BYTES`                | `16777216` (16 MB)           | no                  | Max downloaded voice note / receipt image            |
+| `APP_TIMEZONE`                   | `Asia/Kolkata`               | no                  | Default IANA timezone for new users                  |
+| `DEFAULT_CURRENCY`               | `INR`                        | no                  | Default ISO 4217 currency for new users              |
+| `REPORTING_SERVICE_URL`          | —                            | yes                 | Internal URL of Python reporting service             |
+| `REPORTING_SERVICE_API_KEY`      | —                            | yes (≥ 24 chars)    | Shared secret header `X-API-Key` (no `dev-only`)     |
+| `REPORT_STORAGE_DIR`             | `./storage/reports`          | no                  | Private on-disk report store path                    |
+| `REPORT_RETENTION_HOURS`         | `72`                         | no                  | Hours before report files are deleted                |
+| `REPORTING_TIMEOUT_MS`           | `120000`                     | no                  | Node→Python render timeout                           |
+| `ENABLE_SCHEDULER`               | `false` (`true` in compose)  | no                  | Enables BullMQ scheduler worker                      |
+| `MONEYMATE_DOMAIN`               | —                            | yes (prod compose)  | Public domain served by Caddy                        |
 
 ---
 
 ## 14. HTTP Endpoints & Health Checks
 
-| Service | Method & Path | Access | Purpose |
-| --- | --- | --- | --- |
-| API (`:9000`) | `GET /webhooks/whatsapp` | Public | Meta webhook subscription verification handshake |
-| API (`:9000`) | `POST /webhooks/whatsapp` | Public (HMAC-signed) | Inbound messages & delivery statuses |
-| API (`:9000`) | `GET /health/live` | Public | Liveness probe (no dependency checks) |
-| API (`:9000`) | `GET /health/ready` | Internal (blocked by Caddy) | Readiness probe (`503` if PostgreSQL/Redis down or shutting down) |
-| API (`:9000`) | `GET /health` | Public | Minimal `{ status }` for uptime monitors |
-| Worker (`:9001`) | `GET /health*` | Internal only | Same health router for worker container healthcheck |
-| Reporting (`:8000`) | `GET /health` | Internal only | Returns `{ status: "ok", version }` |
-| Reporting (`:8000`) | `POST /render/{xlsx\|pdf}` | Internal (`X-API-Key`) | Reconciles, renders, validates & returns report artifact |
+| Service             | Method & Path              | Access                      | Purpose                                                           |
+| ------------------- | -------------------------- | --------------------------- | ----------------------------------------------------------------- |
+| API (`:9000`)       | `GET /webhooks/whatsapp`   | Public                      | Meta webhook subscription verification handshake                  |
+| API (`:9000`)       | `POST /webhooks/whatsapp`  | Public (HMAC-signed)        | Inbound messages & delivery statuses                              |
+| API (`:9000`)       | `GET /health/live`         | Public                      | Liveness probe (no dependency checks)                             |
+| API (`:9000`)       | `GET /health/ready`        | Internal (blocked by Caddy) | Readiness probe (`503` if PostgreSQL/Redis down or shutting down) |
+| API (`:9000`)       | `GET /health`              | Public                      | Minimal `{ status }` for uptime monitors                          |
+| Worker (`:9001`)    | `GET /health*`             | Internal only               | Same health router for worker container healthcheck               |
+| Reporting (`:8000`) | `GET /health`              | Internal only               | Returns `{ status: "ok", version }`                               |
+| Reporting (`:8000`) | `POST /render/{xlsx\|pdf}` | Internal (`X-API-Key`)      | Reconciles, renders, validates & returns report artifact          |
 
 ---
 
@@ -644,25 +648,26 @@ docker compose up -d --build
 
 ### Key Scripts (`package.json` & `scripts/`)
 
-| Command | Script / Action |
-| --- | --- |
-| `npm run dev` / `npm run dev:worker` | Watch-mode API / worker (`tsx`) |
-| `npm run build` / `npm start` / `npm run start:worker` | Compile to `dist/` and run compiled JS |
-| `npm run typecheck` · `npm run lint` · `npm run format` | TypeScript check, ESLint, Prettier |
-| `npm test` · `npm run test:unit` · `npm run test:integration` | Vitest suites (integration/E2E require `TEST_DATABASE_URL` & `TEST_REDIS_URL`) |
-| `npm run test:reporting` | Runs `reporting-service/.venv/bin/python -m pytest -q` |
-| `npm run eval:ai` | Scores interpretation accuracy against `tests/eval/interpretation-cases.json` |
-| `npm run simulate -- ...` | Posts a validly HMAC-signed fake Meta webhook to localhost |
-| `npm run whatsapp:send-test -- ...` | Smoke-tests real Meta credentials by sending one message |
-| `npm run whatsapp:templates [-- --status\|--create]` | Prints, checks, or submits Meta utility templates |
-| `npm run preflight [-- --public-url URL --ai-call]` | Read-only go-live verification (sends no WhatsApp messages) |
-| `npm run load-test -- --users N --messages M` | Concurrent webhook load test (mock mode only; cleans up test `wa_id`s) |
-| `npm run fixtures:reports` | Regenerates Node→Python contract fixtures in `reporting-service/tests/fixtures/` |
-| `npm run db:migrate:dev` / `db:migrate:deploy` / `db:seed` / `db:app-role` | Prisma migrations, system category seed, runtime DB role setup |
+| Command                                                                    | Script / Action                                                                  |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `npm run dev` / `npm run dev:worker`                                       | Watch-mode API / worker (`tsx`)                                                  |
+| `npm run build` / `npm start` / `npm run start:worker`                     | Compile to `dist/` and run compiled JS                                           |
+| `npm run typecheck` · `npm run lint` · `npm run format`                    | TypeScript check, ESLint, Prettier                                               |
+| `npm test` · `npm run test:unit` · `npm run test:integration`              | Vitest suites (integration/E2E require `TEST_DATABASE_URL` & `TEST_REDIS_URL`)   |
+| `npm run test:reporting`                                                   | Runs `reporting-service/.venv/bin/python -m pytest -q`                           |
+| `npm run eval:ai`                                                          | Scores interpretation accuracy against `tests/eval/interpretation-cases.json`    |
+| `npm run simulate -- ...`                                                  | Posts a validly HMAC-signed fake Meta webhook to localhost                       |
+| `npm run whatsapp:send-test -- ...`                                        | Smoke-tests real Meta credentials by sending one message                         |
+| `npm run whatsapp:templates [-- --status\|--create]`                       | Prints, checks, or submits Meta utility templates                                |
+| `npm run preflight [-- --public-url URL --ai-call]`                        | Read-only go-live verification (sends no WhatsApp messages)                      |
+| `npm run load-test -- --users N --messages M`                              | Concurrent webhook load test (mock mode only; cleans up test `wa_id`s)           |
+| `npm run fixtures:reports`                                                 | Regenerates Node→Python contract fixtures in `reporting-service/tests/fixtures/` |
+| `npm run db:migrate:dev` / `db:migrate:deploy` / `db:seed` / `db:app-role` | Prisma migrations, system category seed, runtime DB role setup                   |
 
 ### CI Pipeline (`.github/workflows/ci.yml`)
 
 Runs on pushes to `main` and all pull requests using Ubuntu 24.04 with PostgreSQL 17 and Redis 7.4 services:
+
 1. Installs Node 24, Python 3.12, and `fonts-dejavu-core`
 2. Runs `npm ci`, `typecheck`, `lint`, `prettier --check .`
 3. Runs `npm run eval:ai -- --min-intent 1 --min-fields 1` (verifies 100% baseline accuracy on rules engine)

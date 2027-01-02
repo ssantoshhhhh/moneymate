@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { UserRecord } from '../../src/modules/users/user.service.js';
 import { createHarness, type Harness } from '../helpers/conversation-harness.js';
 import { hasDbAndRedis } from '../helpers/integration-env.js';
@@ -10,10 +10,15 @@ const AFTERNOON = new Date('2026-12-27T09:30:00Z');
 describe.skipIf(!hasDbAndRedis)('hourly expense reminders', () => {
   let h: Harness;
   beforeAll(async () => {
+    // The scheduler gets AFTERNOON explicitly, but the sender checks the 24 h
+    // window against Date.now(): pin the wall clock to the same day (only Date
+    // is faked; timers, Redis and BullMQ keep running normally).
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(AFTERNOON.getTime() + 90 * 60_000) });
     h = await createHarness();
   });
   afterAll(async () => {
     await h.close();
+    vi.useRealTimers();
   });
 
   const lastSeen = (u: UserRecord, at: Date) =>
