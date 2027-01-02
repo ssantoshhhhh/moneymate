@@ -50,8 +50,12 @@ describe.skipIf(!hasDbAndRedis)('admin portal', () => {
     const res = await get('/');
     expect(res.status).toBe(200);
     expect(res.text).toContain('Income vs expenses');
-    expect(res.text).toContain('Biryani');
+    expect(res.text).toContain('Top expense categories');
+    expect(res.text).toContain('Latest transactions');
     expect(res.text).toContain('<svg');
+    // Other test files share the database in parallel, so the dashboard's
+    // "latest 8" list is not guaranteed to include this user's rows.
+    expect(res.text).toMatch(/href="\/transactions\/[0-9a-f-]{36}"/);
   });
 
   it('escapes user-controlled text everywhere', async () => {
