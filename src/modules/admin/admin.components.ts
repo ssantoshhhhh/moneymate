@@ -1,6 +1,6 @@
 import { fromDbDate, formatDate } from '../../shared/utils/dates.js';
 import { formatMoney, money } from '../../shared/utils/money.js';
-import { PAGE_SIZE } from './admin.repository.js';
+import { PAGE_SIZE, type ScopedUser } from './admin.repository.js';
 import { html, qs, raw, type SafeHtml } from './html.js';
 
 /** Presentation helpers shared by every admin page. */
@@ -19,23 +19,47 @@ export interface NavCounts {
   audit: number;
 }
 
+/**
+ * Which data the portal shows: one account, all accounts combined, or nothing
+ * yet (before an account is picked).
+ */
+export type Scope = { kind: 'user'; user: ScopedUser } | { kind: 'all' } | null;
+
 export interface LayoutContext {
   version: string;
   timezone: string;
   env: string;
   counts: NavCounts;
   cssHref: string;
+  scope: Scope;
 }
 
-const NAV: { group: string; items: { href: string; label: string; count?: keyof NavCounts }[] }[] = [
-  { group: 'Overview', items: [{ href: '/', label: 'Dashboard' }] },
+type NavGroup = { group: string; items: { href: string; label: string; count?: keyof NavCounts }[] };
+
+const ADMIN_NAV: NavGroup = {
+  group: 'Admin',
+  items: [
+    { href: '/select', label: 'Switch account' },
+    { href: '/system', label: 'System' },
+  ],
+};
+
+function navFor(scope: Scope): NavGroup[] {
+  if (!scope) return [ADMIN_NAV];
+  const people =
+    scope.kind === 'user'
+      ? { href: '/profile', label: 'Profile' }
+      : { href: '/users', label: 'Users', count: 'users' as const };
+  return [{ group: 'Overview', items: [{ href: '/', label: 'Dashboard' }, people] }, ...DATA_NAV, ADMIN_NAV];
+}
+
+const DATA_NAV: NavGroup[] = [
   {
     group: 'Data',
     items: [
-      { href: '/users', label: 'Users', count: 'users' },
       { href: '/transactions', label: 'Transactions', count: 'transactions' },
       { href: '/messages', label: 'Messages', count: 'messages' },
-      { href: '/accounts', label: 'Accounts', count: 'accounts' },
+      { href: '/accounts', label: 'Money accounts', count: 'accounts' },
       { href: '/categories', label: 'Categories', count: 'categories' },
     ],
   },
@@ -54,10 +78,37 @@ const NAV: { group: string; items: { href: string; label: string; count?: keyof 
       { href: '/notifications', label: 'Notifications', count: 'notifications' },
       { href: '/conversations', label: 'Conversations' },
       { href: '/audit', label: 'Audit log', count: 'audit' },
-      { href: '/system', label: 'System' },
     ],
   },
 ];
+
+export function initials(name: string | null, fallback: string): string {
+  const words = (name ?? '').trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return fallback.slice(-2);
+  return words
+    .slice(0, 2)
+    .map((w) => [...w][0]!.toUpperCase())
+    .join('');
+}
+
+function accountBox(scope: Scope): SafeHtml {
+  if (!scope)
+    return html`<a class="account-box" href="/select">
+      <span class="avatar">?</span
+      ><span class="who"><b>No account selected</b><small>Pick one to start</small></span>
+    </a>`;
+  if (scope.kind === 'all')
+    return html`<a class="account-box" href="/select" title="Switch account">
+      <span class="avatar all">∑</span><span class="who"><b>All accounts</b><small>Combined view</small></span
+      ><span class="switch">Switch</span>
+    </a>`;
+  const u = scope.user;
+  return html`<a class="account-box" href="/select" title="Switch account">
+    <span class="avatar">${initials(u.fullName, u.phoneNumber)}</span
+    ><span class="who"><b>${u.fullName || u.phoneNumber}</b><small>${u.phoneNumber}</small></span
+    ><span class="switch">Switch</span>
+  </a>`;
+}
 
 const compact = new Intl.NumberFormat('en-IN', { notation: 'compact', maximumFractionDigits: 1 });
 
@@ -65,7 +116,7 @@ export function layout(
   ctx: LayoutContext,
   page: { title: string; active: string; crumbs?: SafeHtml; body: SafeHtml },
 ): string {
-  const nav = NAV.map(
+  const nav = navFor(ctx.scope).map(
     (g) =>
       html`<div class="nav-group">${g.group}</div>
         ${g.items.map(
@@ -92,6 +143,8 @@ export function layout(
               <div class="brand-mark">₹</div>
               <div>MoneyMate<small>Admin console</small></div>
             </div>
+            <div class="account-label">Account</div>
+            ${accountBox(ctx.scope)}
             <nav class="nav">${nav}</nav>
           </aside>
           <div class="main">
@@ -99,7 +152,10 @@ export function layout(
               <div class="crumbs">${page.crumbs ?? html`<b>${page.title}</b>`}</div>
               <div class="top-right">
                 <span class="env-pill">${ctx.env}</span>
-                <span>v${ctx.version} · ${ctx.timezone}</span>
+                <span
+                  >v${ctx.version} ·
+                  ${ctx.scope?.kind === 'user' ? ctx.scope.user.timezone : ctx.timezone}</span
+                >
                 <form method="post" action="/logout">
                   <button class="link-btn" type="submit">Sign out</button>
                 </form>
@@ -326,7 +382,8 @@ export function userLink(
   u: { id: string; fullName: string | null; phoneNumber: string } | null | undefined,
 ): SafeHtml {
   if (!u) return html`<span class="muted">—</span>`;
-  return html`<a href="/users/${u.id}">${u.fullName || u.phoneNumber}</a>${
+  // Opening a user switches the portal to that account.
+  return html`<a href="/select/${u.id}" title="Open this account">${u.fullName || u.phoneNumber}</a>${
       u.fullName ? html`<div class="muted mono">${u.phoneNumber}</div>` : ''
     }`;
 }
