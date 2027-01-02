@@ -3,7 +3,8 @@
 #
 # Host ports (all bound to 127.0.0.1, unique range so other projects don't collide):
 #   47100 API (webhook)   47102 reporting service   47103 PostgreSQL   47104 Redis
-# Override with HOST_PORT / REPORTING_PORT / POSTGRES_PORT / REDIS_PORT in .env.
+#   47105 admin portal (set ADMIN_PASSWORD in .env)
+# Override with HOST_PORT / REPORTING_PORT / POSTGRES_PORT / REDIS_PORT / ADMIN_HOST_PORT in .env.
 # Inside the compose network services keep their standard ports (postgres:5432, …).
 # Production overrides (TLS proxy, no exposed DB ports): docker-compose.prod.yml
 
@@ -30,6 +31,10 @@ x-backend-env: &backend-env
     ENABLE_SCHEDULER: 'true'
     PORT: '9000'
     WORKER_HEALTH_PORT: '9001'
+    # Admin portal (API process only, needs ADMIN_PASSWORD). Listens on all
+    # interfaces inside the container; the host publishes it on 127.0.0.1 only.
+    ADMIN_HOST: 0.0.0.0
+    ADMIN_PORT: '9002'
     # The runtime image defaults to production (which refuses mock providers);
     # local compose runs in development unless .env/shell says otherwise.
     NODE_ENV: ${NODE_ENV:-development}
@@ -92,6 +97,8 @@ services:
     restart: unless-stopped
     ports:
       - '127.0.0.1:${HOST_PORT:-47100}:9000'
+      # Admin portal: localhost only, never behind the public tunnel.
+      - '127.0.0.1:${ADMIN_HOST_PORT:-47105}:9002'
     volumes:
       - reports:/app/storage/reports
     depends_on:

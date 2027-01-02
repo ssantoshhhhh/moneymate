@@ -106,6 +106,21 @@ export const environmentSchema = z
     REPORTING_TIMEOUT_MS: z.coerce.number().int().min(5000).default(120000),
 
     ENABLE_SCHEDULER: booleanFromString.default(false),
+
+    /**
+     * Read-only admin portal, served by the API process on its own port so the
+     * public webhook tunnel (which forwards PORT only) never exposes it.
+     * Disabled unless ADMIN_PASSWORD is set.
+     */
+    ADMIN_PASSWORD: z.preprocess(
+      emptyToUndefined,
+      z.string().min(12, 'ADMIN_PASSWORD must be at least 12 characters').optional(),
+    ),
+    ADMIN_PORT: z.coerce.number().int().min(1).max(65535).default(47105),
+    /** Interface the admin portal binds to. Keep 127.0.0.1 outside Docker. */
+    ADMIN_HOST: z.string().min(1).default('127.0.0.1'),
+    /** Admin session lifetime in hours. */
+    ADMIN_SESSION_HOURS: z.coerce.number().int().min(1).max(168).default(12),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV !== 'production') return;
@@ -153,6 +168,14 @@ export const environmentSchema = z
         code: 'custom',
         path: ['AI_PROVIDER'],
         message: 'AI_PROVIDER=mock is for tests; use rules or openai in production',
+      });
+    }
+
+    if (env.ADMIN_PASSWORD?.startsWith('dev-only')) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ADMIN_PASSWORD'],
+        message: 'ADMIN_PASSWORD still has the development value',
       });
     }
 

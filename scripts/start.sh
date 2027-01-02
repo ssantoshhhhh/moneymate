@@ -280,4 +280,7 @@ notify "✅ MoneyMate restarted on $(hostname -s) at $(date '+%d-%m-%Y %H:%M'). 
   "all services healthy, webhook connected"
 
 printf '\n\033[1;32mMoneyMate is running.\033[0m  API http://127.0.0.1:%s  ·  public %s\n' "$HOST_PORT" "$URL"
+if [[ -n "${ADMIN_PASSWORD:-}" ]]; then
+  printf 'Admin portal  http://127.0.0.1:%s  (localhost only)\n' "${ADMIN_HOST_PORT:-47105}"
+fi
 printf 'Stop with scripts/stop.sh  ·  logs: docker compose logs -f backend worker  ·  tunnel log: .run/tunnel.log\n'
