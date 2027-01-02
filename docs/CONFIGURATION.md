@@ -47,6 +47,10 @@ validation fails. Template: [`.env.example`](../.env.example).
 | `REPORT_STORAGE_DIR`            | no                 | `./storage/reports`          | Mounted volume in Docker                                                                                                                                                                                                                                     |
 | `REPORT_RETENTION_HOURS`        | no                 | `72`                         | Report file expiry                                                                                                                                                                                                                                           |
 | `ENABLE_SCHEDULER`              | no                 | `false`                      | Run cron jobs in this process (exactly one instance)                                                                                                                                                                                                         |
+| `ADMIN_PASSWORD`                | no                 | —                            | Enables the read-only admin portal (≥ 12 chars). Off when empty                                                                                                                                                                                              |
+| `ADMIN_PORT`                    | no                 | `47105`                      | Admin portal port — must differ from `PORT` (compose pins 9002 inside the container and publishes it on `ADMIN_HOST_PORT`)                                                                                                                                   |
+| `ADMIN_HOST`                    | no                 | `127.0.0.1`                  | Interface the admin portal binds to (compose sets `0.0.0.0` inside the container)                                                                                                                                                                            |
+| `ADMIN_SESSION_HOURS`           | no                 | `12`                         | Admin sign-in lifetime                                                                                                                                                                                                                                       |
 | `POSTGRES_USER/PASSWORD/DB`     | compose            | `moneymate`                  | Postgres container credentials — **change in production**                                                                                                                                                                                                    |
 | `MONEYMATE_DOMAIN`              | prod compose       | —                            | Public hostname for Caddy TLS                                                                                                                                                                                                                                |
 
@@ -75,9 +79,28 @@ Everything is published on `127.0.0.1` only, in a range other projects are unlik
 | `47102` | Reporting service                         | `REPORTING_PORT`     |
 | `47103` | PostgreSQL                                | `POSTGRES_PORT`      |
 | `47104` | Redis                                     | `REDIS_PORT`         |
+| `47105` | Admin portal (when `ADMIN_PASSWORD` set)  | `ADMIN_HOST_PORT`    |
 
 Inside the compose network the services keep their standard ports (`postgres:5432`, `redis:6379`,
 `reporting-service:8000`, API `9000`). The public tunnel must point at `http://localhost:47100`.
+
+## Admin portal
+
+A read-only web console over all MoneyMate data: dashboard (this month's income / expenses, 30-day
+chart, top categories, latest activity), users with per-user detail, transactions (filters + CSV
+export), WhatsApp messages, accounts, categories, budgets, recurring schedules, savings goals,
+reports, notifications, open conversations, the audit log and a system page (dependency health,
+BullMQ queue counts, table sizes).
+
+Set `ADMIN_PASSWORD` in `.env` (e.g. `openssl rand -base64 18`), restart the backend
+(`docker compose up -d backend`), then open <http://127.0.0.1:47105>.
+
+- It runs inside the API process but on its **own port**. The tunnel only forwards 47100, so the
+  portal is never reachable from the internet; compose publishes it on `127.0.0.1` only and the
+  production overlay does not publish it at all (use `ssh -L 47105:localhost:47105` if needed).
+- Sign-in sets an HttpOnly, SameSite=Strict cookie signed with a per-process key: a backend restart
+  signs you out. Failed sign-ins are limited to 10 per 15 minutes per IP.
+- Nothing in the portal writes to the database.
 
 ## Start / stop scripts
 
