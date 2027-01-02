@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createContainer, type Container } from '../../src/container.js';
 import type { AiProvider } from '../../src/modules/ai/ai.provider.js';
 import { MockAiProvider } from '../../src/modules/ai/mock.provider.js';
@@ -74,7 +76,8 @@ export async function createHarness(
   opts: { realReporting?: ReportingClient; ai?: AiProvider } = {},
 ): Promise<Harness> {
   const env = integrationEnv({
-    REPORT_STORAGE_DIR: `/private/tmp/claude-501/mm-reports-${randomUUID()}`,
+    // Per-harness report store in the OS temp dir (works on macOS and the Linux CI runner).
+    REPORT_STORAGE_DIR: join(tmpdir(), `mm-reports-${randomUUID()}`),
     ...envOverrides,
   });
   const wa = new MockWhatsAppProvider(silentLogger);
